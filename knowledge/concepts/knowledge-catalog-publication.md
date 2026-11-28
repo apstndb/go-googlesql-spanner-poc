@@ -60,12 +60,18 @@ mapping cannot make one commit ID resolve as another tree. CI uses
 ephemeral manifest outside the repository with `--publication-manifest`.
 Neither form performs a cloud write.
 
+A reference such as `../../README.md` can point outside `knowledge/` while
+staying inside the repository. OKF v0.3 consumers treat that target as external
+to the bundle. The committed manifest supplies a GitHub URL pinned to the
+source commit for that reference, so a publication consumer can use the URL
+without traversing its local filesystem.
+
 ## Signal preservation
 
-The current bundle uses OKF v0.2 lifecycle fields and producer-defined
-frontmatter in addition to the core type, resource, provenance, and source
-fields. The Knowledge Catalog article describes a 13-field `okf` Aspect,
-including `status`, `verified`, freshness, attested-computation fields, and a
+The OKF v0.3 bundle retains lifecycle fields and producer-defined frontmatter
+alongside the core type, resource, provenance, and source fields. The Knowledge
+Catalog article describes a 13-field `okf` Aspect, including `status`,
+`verified`, freshness, attested-computation fields, and a
 lossless `extra` field.[^knowledge-catalog-okf-blog] The pinned sample adapter,
 however, currently maps only `type`, `resource`, `generated`, and `sources` and
 does not preserve the repository's full signal surface or custom inventory

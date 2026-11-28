@@ -46,7 +46,7 @@ jobs:
         working-directory: tools
         run: mise x -- go run ./survey-import-check
 
-      - name: Verify OKF v0.2 conformance
+      - name: Verify OKF v0.3 conformance
         working-directory: tools
         run: mise x -- go run ./okf-check --repo-root .. --gate conformance
 

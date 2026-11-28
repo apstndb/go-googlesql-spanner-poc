@@ -116,7 +116,7 @@ testdata/protos/order_descriptors.pb
 ## Documentation Guidelines
 
 The [`knowledge/`](knowledge/index.md) directory is the repository's embedded
-OKF v0.2 bundle. Keep canonical command, design, and status documents at their
+OKF v0.3 bundle. Keep canonical command, design, and status documents at their
 repository-native paths; represent them in OKF through concepts and links
 instead of copying their bodies. Author new substantive research directly
 under [`knowledge/research/<area>/`](knowledge/research/index.md) as `Research Note`

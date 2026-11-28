@@ -27,6 +27,7 @@ import (
 
 const (
 	bundleRoot                   = "knowledge"
+	bundleVersion                = "0.3"
 	markdownInventoryPath        = "knowledge/references/repository-documents.md"
 	assetInventoryPath           = "knowledge/references/repository-assets.md"
 	legacyMigrationPath          = "knowledge/references/legacy-research-migrations.md"
@@ -284,11 +285,9 @@ func checkConformance(root string) error {
 	if !doc.HasFront {
 		return fmt.Errorf("%s: root index must declare okf_version", rootIndex)
 	}
-	if doc.Front.OKFVersion != "0.2" {
-		return fmt.Errorf("%s: okf_version = %q, want %q", rootIndex, doc.Front.OKFVersion, "0.2")
-	}
-	if len(doc.RawFront) != 1 {
-		return fmt.Errorf("%s: root index frontmatter may contain only okf_version", rootIndex)
+	version, isString := doc.RawFront["okf_version"].(string)
+	if !isString || version != bundleVersion {
+		return fmt.Errorf("%s: okf_version must be the string %q", rootIndex, bundleVersion)
 	}
 
 	for name, doc := range documents {
@@ -1003,7 +1002,7 @@ func checkDocumentPaths(root string, doc document) error {
 	return nil
 }
 
-// sources[].resource may be a non-path scope descriptor under OKF v0.2. Only
+// sources[].resource may be a non-path scope descriptor under OKF v0.3. Only
 // syntactically explicit relative or bundle-absolute paths are checked here.
 func explicitLocalResource(resource string) bool {
 	return strings.HasPrefix(resource, ".") || strings.HasPrefix(resource, "/")
