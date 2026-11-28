@@ -17,6 +17,39 @@ func TestCurrentBundle(t *testing.T) {
 	}
 }
 
+func TestBundleRootMetadata(t *testing.T) {
+	tests := []struct {
+		name        string
+		versionYAML string
+		wantError   bool
+	}{
+		{name: "v0.3", versionYAML: `"0.3"`},
+		{name: "previous version", versionYAML: `"0.2"`, wantError: true},
+		{name: "numeric version", versionYAML: "0.3", wantError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, "knowledge/index.md", "---\nokf_version: "+tt.versionYAML+`
+title: Example bundle
+description: Docs and associated evidence.
+license: Apache-2.0
+x-example-owner: docs
+---
+# Example
+`)
+			err := checkConformance(root)
+			if tt.wantError {
+				if err == nil || !strings.Contains(err.Error(), "okf_version") {
+					t.Fatalf("checkConformance() error = %v, want an okf_version error", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestFindRepoRoot(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
