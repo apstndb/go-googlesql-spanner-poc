@@ -2,7 +2,7 @@
   "schema_version": "v0alpha2",
   "source": {
     "repository": "github.com/apstndb/spanalyzer",
-    "commit": "a9e779d0236a9d4a53c757cc74bd63b5175d67f0",
+    "commit": "fa032b294de341195e75682492b1a1e927759354",
     "path": "survey/spannersys"
   },
   "required_targets": [
@@ -142,7 +142,7 @@
       "conflicts_with_live": true
     }
   ],
-  "content_sha256": "430fc11a13992c9e24022e37d9d1ff5e8ab8838707e50c099e5574488a4176e0",
+  "content_sha256": "0742020629750da7fbcb1db13dbbc9cfeebfe2f1408c323ab0106a337145fa13",
   "tables": [
     {
       "name": "ACTIVE_BATCH_OPERATIONS",
@@ -12855,6 +12855,94 @@
           "observations": [],
           "evidence_status": "absent_both",
           "project": false
+        },
+        {
+          "name": "LOCK_LATENCY_DISTRIBUTION",
+          "type": {
+            "kind": "array",
+            "element": {
+              "kind": "struct",
+              "fields": [
+                {
+                  "name": "COUNT",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "INT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "MEAN",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "SUM_OF_SQUARED_DEVIATION",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "NUM_FINITE_BUCKETS",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "INT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "GROWTH_FACTOR",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "SCALE",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "BUCKET_COUNTS",
+                  "type": {
+                    "kind": "array",
+                    "element": {
+                      "kind": "scalar",
+                      "scalar": "INT64"
+                    }
+                  },
+                  "decoder_nullable": false
+                }
+              ]
+            },
+            "element_decoder_nullable": true
+          },
+          "decoder_nullable": false,
+          "canonical_spanner_type": "ARRAY\u003cSTRUCT\u003cCOUNT INT64, MEAN FLOAT64, SUM_OF_SQUARED_DEVIATION FLOAT64, NUM_FINITE_BUCKETS INT64, GROWTH_FACTOR FLOAT64, SCALE FLOAT64, BUCKET_COUNTS ARRAY\u003cINT64\u003e\u003e\u003e",
+          "observations": [],
+          "evidence_status": "absent_both",
+          "project": false
+        },
+        {
+          "name": "LOCK_LATENCY_DISTRIBUTION_JSON_STRING",
+          "type": {
+            "kind": "scalar",
+            "scalar": "STRING(MAX)"
+          },
+          "decoder_nullable": true,
+          "canonical_spanner_type": "STRING(MAX)",
+          "observations": [],
+          "evidence_status": "absent_both",
+          "project": false
         }
       ]
     },
@@ -13669,6 +13757,94 @@
           "observations": [],
           "evidence_status": "absent_both",
           "project": false
+        },
+        {
+          "name": "LOCK_LATENCY_DISTRIBUTION",
+          "type": {
+            "kind": "array",
+            "element": {
+              "kind": "struct",
+              "fields": [
+                {
+                  "name": "COUNT",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "INT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "MEAN",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "SUM_OF_SQUARED_DEVIATION",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "NUM_FINITE_BUCKETS",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "INT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "GROWTH_FACTOR",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "SCALE",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "BUCKET_COUNTS",
+                  "type": {
+                    "kind": "array",
+                    "element": {
+                      "kind": "scalar",
+                      "scalar": "INT64"
+                    }
+                  },
+                  "decoder_nullable": false
+                }
+              ]
+            },
+            "element_decoder_nullable": true
+          },
+          "decoder_nullable": false,
+          "canonical_spanner_type": "ARRAY\u003cSTRUCT\u003cCOUNT INT64, MEAN FLOAT64, SUM_OF_SQUARED_DEVIATION FLOAT64, NUM_FINITE_BUCKETS INT64, GROWTH_FACTOR FLOAT64, SCALE FLOAT64, BUCKET_COUNTS ARRAY\u003cINT64\u003e\u003e\u003e",
+          "observations": [],
+          "evidence_status": "absent_both",
+          "project": false
+        },
+        {
+          "name": "LOCK_LATENCY_DISTRIBUTION_JSON_STRING",
+          "type": {
+            "kind": "scalar",
+            "scalar": "STRING(MAX)"
+          },
+          "decoder_nullable": true,
+          "canonical_spanner_type": "STRING(MAX)",
+          "observations": [],
+          "evidence_status": "absent_both",
+          "project": false
         }
       ]
     },
@@ -14474,6 +14650,94 @@
         },
         {
           "name": "PARTICIPANTS_DISTRIBUTION_JSON_STRING",
+          "type": {
+            "kind": "scalar",
+            "scalar": "STRING(MAX)"
+          },
+          "decoder_nullable": true,
+          "canonical_spanner_type": "STRING(MAX)",
+          "observations": [],
+          "evidence_status": "absent_both",
+          "project": false
+        },
+        {
+          "name": "LOCK_LATENCY_DISTRIBUTION",
+          "type": {
+            "kind": "array",
+            "element": {
+              "kind": "struct",
+              "fields": [
+                {
+                  "name": "COUNT",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "INT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "MEAN",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "SUM_OF_SQUARED_DEVIATION",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "NUM_FINITE_BUCKETS",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "INT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "GROWTH_FACTOR",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "SCALE",
+                  "type": {
+                    "kind": "scalar",
+                    "scalar": "FLOAT64"
+                  },
+                  "decoder_nullable": false
+                },
+                {
+                  "name": "BUCKET_COUNTS",
+                  "type": {
+                    "kind": "array",
+                    "element": {
+                      "kind": "scalar",
+                      "scalar": "INT64"
+                    }
+                  },
+                  "decoder_nullable": false
+                }
+              ]
+            },
+            "element_decoder_nullable": true
+          },
+          "decoder_nullable": false,
+          "canonical_spanner_type": "ARRAY\u003cSTRUCT\u003cCOUNT INT64, MEAN FLOAT64, SUM_OF_SQUARED_DEVIATION FLOAT64, NUM_FINITE_BUCKETS INT64, GROWTH_FACTOR FLOAT64, SCALE FLOAT64, BUCKET_COUNTS ARRAY\u003cINT64\u003e\u003e\u003e",
+          "observations": [],
+          "evidence_status": "absent_both",
+          "project": false
+        },
+        {
+          "name": "LOCK_LATENCY_DISTRIBUTION_JSON_STRING",
           "type": {
             "kind": "scalar",
             "scalar": "STRING(MAX)"

@@ -4,7 +4,7 @@
 
 - [x] Retain the managed 630-column capture and register the six lock-latency
   distribution fields.
-- [ ] Verify live read/decode and regenerate the analyzer manifest while
+- [x] Verify live read/decode and regenerate the analyzer manifest while
   keeping the common projection at 50 tables and 539 columns.
 
 ## Managed vector index options (2026-11-19 JST)
