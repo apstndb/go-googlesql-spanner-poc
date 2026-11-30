@@ -5,7 +5,19 @@ import (
 	"testing"
 
 	"github.com/apstndb/spanalyzer/survey/infoschem"
+	"github.com/cloudspannerecosystem/memefish"
 )
+
+func TestFromDDLStatementsRejectsExpressionIndex(t *testing.T) {
+	t.Parallel()
+	ddls, err := memefish.ParseDDLs("", "CREATE INDEX ByCity ON Venues(Name, (LOWER(City)))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FromDDLStatements(ddls); err == nil || !strings.Contains(err.Error(), `index "ByCity": expression keys are unsupported`) {
+		t.Fatalf("FromDDLStatements() error = %v, want the named expression-index diagnostic", err)
+	}
+}
 
 func TestToDDLStatementsRejectsExpressionIndex(t *testing.T) {
 	t.Parallel()
@@ -38,7 +50,7 @@ func TestToDDLStatementsRejectsExpressionIndex(t *testing.T) {
 	for _, want := range []string{
 		`unsupported expression index "VenuesByCity"`,
 		`index key "_ExpressionIndex_VenuesByCity_0"`,
-		`current memefish AST cannot represent`,
+		`survey converter cannot reconstruct`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("ToDDLStatements() error = %q, want fragment %q", err, want)

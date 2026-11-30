@@ -117,7 +117,7 @@ func buildCreateIndex(idx *infoschem.Index, cols []*infoschem.IndexColumn, opts 
 	for _, c := range cols {
 		if c.Expression != nil {
 			return nil, fmt.Errorf(
-				"unsupported expression index %q on table %q: index key %q has expression %q that the current memefish AST cannot represent",
+				"unsupported expression index %q on table %q: index key %q has expression %q that the survey converter cannot reconstruct",
 				idx.IndexName,
 				tableDisplayName(idx.TableSchema, idx.TableName),
 				c.ColumnName,

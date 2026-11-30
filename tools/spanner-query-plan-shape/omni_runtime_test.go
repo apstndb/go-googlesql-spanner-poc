@@ -51,7 +51,7 @@ func TestMain(m *testing.M) {
 // of an arbitrary attached endpoint's engine version.
 func selectedOmniR5() bool {
 	reference, _, _ := strings.Cut(planProbeOmniImage, "@")
-	return strings.HasSuffix(reference, ":2026.r5.1")
+	return strings.HasSuffix(reference, ":2026.r5.2")
 }
 
 func openOmniClients(t *testing.T, ddls []string, options ...spanemuboost.Option) *spanemuboost.Clients {

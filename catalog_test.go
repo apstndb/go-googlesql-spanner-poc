@@ -7,6 +7,14 @@ import (
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
 )
 
+func TestBuildSchemaCatalogRejectsExpressionIndex(t *testing.T) {
+	const ddl = "CREATE INDEX VenuesByCity ON Venues(VenueName, (LOWER(City)))"
+	_, err := BuildSchemaCatalog("schema.sql", ddl)
+	if err == nil || !strings.Contains(err.Error(), "index VenuesByCity: expression keys are unsupported") {
+		t.Fatalf("BuildSchemaCatalog() error = %v, want the named expression-index diagnostic", err)
+	}
+}
+
 func TestBuildSchemaCatalogCreateAndAlterTable(t *testing.T) {
 	const ddl = `
 CREATE TABLE Singers (
@@ -398,7 +406,7 @@ REMOTE OPTIONS (endpoint = '//aiplatform.googleapis.com/projects/aaa/locations/b
 			},
 		},
 		{
-			name: "if not exists emulator syntax unsupported by memefish",
+			name: "if not exists preserves the original model",
 			ddl: `
 CREATE MODEL m
 INPUT (feature INT64)
@@ -409,7 +417,13 @@ INPUT (f INT64)
 OUTPUT (l STRING(MAX))
 REMOTE OPTIONS (endpoint = '//aiplatform.googleapis.com/projects/aaa/locations/bbb/endpoints/ccc');
 `,
-			wantErr: true,
+			wantModels: []string{"m"},
+			check: func(t *testing.T, catalog *Catalog) {
+				model := catalog.Models["m"]
+				if model.Inputs[0].Name != "feature" || model.Outputs[0].Name != "label" {
+					t.Fatalf("CREATE MODEL IF NOT EXISTS replaced the original model: %+v", model)
+				}
+			},
 		},
 		{
 			name: "drop and recreate",

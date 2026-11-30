@@ -76,11 +76,10 @@ For an expression key, `INFORMATION_SCHEMA.INDEX_COLUMNS` exposes both:
 The internal key name is not exposed as a row in `INFORMATION_SCHEMA.COLUMNS`.
 It is an implementation identifier, not a user-authored table column.
 
-The survey loads this metadata without discarding it. Because memefish v0.8.1
-cannot represent an expression as an index key, reconstruction deliberately
-fails closed when `EXPRESSION` is non-NULL. Emitting the internal column name
-would produce misleading DDL and is therefore prohibited. Parser support can
-be added later without weakening the metadata contract established here.
+The survey retains this metadata. memefish v0.9.0 can parse expression keys,
+and both survey conversion directions reject them explicitly. Reconstructing
+them requires using the expression text as SQL with its original key order
+and direction. Emitting the internal column name would produce misleading DDL.
 
 ## Query-plan observation
 

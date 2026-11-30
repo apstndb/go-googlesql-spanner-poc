@@ -106,7 +106,7 @@ therefore never emits `CREATE LOCALITY GROUP` for the built-in `default` group
 groups, including optionless groups preserved in `Schema.LocalityGroups`, are
 unchanged.
 
-### Scalar-expression indexes — live metadata, no memefish AST
+### Scalar-expression indexes
 
 Managed Spanner and the pinned Spanner Omni runtime accepted GoogleSQL index
 keys containing scalar expressions in a 2026-08-28 probe. The documented
@@ -124,9 +124,9 @@ ON Venues(VenueName, (JSON_VALUE(VenueData.address.state)));
 `INFORMATION_SCHEMA.INDEX_COLUMNS` retains the scalar text in `EXPRESSION`
 and exposes an internal `_ExpressionIndex_<index>_<position>` value in
 `COLUMN_NAME`. That internal name is not a table column and must not be emitted
-as user DDL. memefish v0.8.1 has no index-expression AST node, so
-`ToDDLStatements` returns an explicit error whenever an index key has a
-non-NULL `EXPRESSION`.
+as user DDL. memefish v0.9.0 parses these keys as `ast.IndexKey.Expr`.
+Both survey conversion directions return an explicit error for expression
+keys. This preserves the existing reconstruction boundary.
 
 Emulator `1.5.59` accepts the expression-key DDL but lacks
 `INDEX_COLUMNS.EXPRESSION` and omits expression keys from `INDEX_COLUMNS`.

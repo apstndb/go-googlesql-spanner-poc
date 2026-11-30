@@ -9,8 +9,8 @@ sources:
     resource: ../../spanner_sys_manifest.json
     title: Pinned SPANNER_SYS structural and observational manifest
   - id: current-managed-capture
-    resource: ../../survey/spannersys/evidence/managed/20261105T030547Z-016061fbe58e.json
-    title: November 5 managed SPANNER_SYS capture
+    resource: ../../survey/spannersys/evidence/managed/20261130T080529Z-8576197c6f20.json
+    title: November 30 managed SPANNER_SYS capture
   - id: previous-registry
     resource: https://github.com/apstndb/spanalyzer/blob/c1041c8aaa1436b1c1178e1ae063d561393df33c/spanner_sys.go
     title: Previous handwritten SPANNER_SYS registry
@@ -27,7 +27,7 @@ sources:
 
 # SPANNER_SYS Live-Primary Catalog Projection
 
-Observed: August 25 common projection; November 5, 2026 current managed registry revalidation
+Observed: August 25 common projection; November 30, 2026 current managed registry revalidation
 
 Status: **the analyzer projection is pinned to matching managed and Omni
 metadata; it is not a promise about every deployment or future rollout**.
@@ -37,10 +37,10 @@ metadata; it is not a promise about every deployment or future rollout**.
 The committed
 [`spanner_sys_manifest.json`](../../spanner_sys_manifest.json) uses the explicit
 `v0alpha2` in-repository exporter identity at spanalyzer commit
-`a9e779d0236a9d4a53c757cc74bd63b5175d67f0` (`survey/spannersys`). Its whole-file SHA-256 is
-`42c5a900fd4b30b711e2a453945c0d2dde9ffcaf2e13fd14dd77380d4c410aa8`;
+`fa032b294de341195e75682492b1a1e927759354` (`survey/spannersys`). Its whole-file SHA-256 is
+`9112d3b2483ea0163e1dd07797e0ab0a49b6cf01f0ec3e77dcdac3335b5e5da5`;
 its content SHA-256 is
-`430fc11a13992c9e24022e37d9d1ff5e8ab8838707e50c099e5574488a4176e0`. The v0alpha1 schema and August capture
+`0742020629750da7fbcb1db13dbbc9cfeebfe2f1408c323ab0106a337145fa13`. The v0alpha1 schema and August capture
 sidecars remain immutable historical contracts; their identity is not silently
 reinterpreted as the new exporter.
 
@@ -58,27 +58,27 @@ digest or platform should be inferred from the tag after the fact.
 The captures contain only SPANNER_SYS table names, column names, raw
 `SPANNER_TYPE` values, and ordinals. They do not contain a project, instance,
 database, endpoint, or credential. Both selected August targets produced the same 539
-column tuples. The separate November 5 managed capture advertises 52 tables /
-624 columns, and its read/decode audit succeeds with no name, type or ordinal
-drift. The current registry contains 53 tables / 632 columns, including eight
-known entries absent from this managed sample. This does not establish universal
-availability or update the older common projection.
+column tuples. The November 30 managed capture advertises 52 tables and 630 columns. It adds
+two lock-latency distribution columns to each of the three `TXN_STATS_TOP_*`
+tables compared with November 5. The live read/decode audit reported no drift.
+The 53-table, 638-column registry includes eight known entries absent from
+this managed sample.
 
 ## Projection rule
 
-The survey registry knows 53 tables and 632 columns. Spanalyzer projects only
+The survey registry knows 53 tables and 638 columns. Spanalyzer projects only
 the 50 tables and 539 columns observed with identical type and ordinal on both
 required targets. A projected column therefore has two matching observations.
 A missing or disagreeing observation is not silently unioned into the catalog.
 
-Ninety-three known entries are explicitly `absent_both` relative to the selected
+Ninety-nine known entries are explicitly `absent_both` relative to the selected
 August captures and remain default-denied. This status does not say that the
 current managed service lacks them. Eight are the historical exclusions:
 
 - `TABLE_SIZES_STATS_PER_LOCALITY_GROUP_1HOUR.USED_BYTES`;
 - all seven columns of `VECTOR_INDEX_STATS`.
 
-The other 85 known entries are 48 query/transaction distribution columns,
+The other 91 known entries are 54 query/transaction distribution columns,
 22 columns in ACTIVE_BATCH_OPERATIONS/BATCH_OPERATIONS, and fifteen lock/split
 statistics columns. Registering the managed superset does not invent matching
 Omni observations. Selecting replacement common captures is a separate policy

@@ -59,21 +59,25 @@ with retained evidence and emit compact JSON; they do not create new captures.
 The two Omni plan suites share one runtime in `verify-containers`, avoiding a
 second cold container startup.
 
-The current defaults are Emulator `1.5.59` and Omni `2026.r4-lts.2`. The
+The current defaults are Emulator `1.5.59` and Omni `2026.r4-lts.3`. The
 three container-consuming modules use spanemuboost `v0.4.11`, whose
-Omni startup support remains experimental. Omni `2026.r5.1` is an explicitly
+Omni startup support remains experimental. Omni `2026.r5.2` is an explicitly
 selectable alternative in the same registry, with its own platform digests:
 
 ```sh
 mise run verify-omni-integration
 mise run verify-omni-r5-integration
 # Equivalent explicit selection from the tools module:
-go run ./omni-integration-runner --repo-root .. --omni-version 2026.r5.1
+go run ./omni-integration-runner --repo-root .. --omni-version 2026.r5.2
 ```
 
 Selecting the alternative does not change the default. Unknown version names
 fail before a container is started. Each report records the selected tagged
 manifest reference; an available image tag alone is not runtime verification.
+
+On Linux arm64, the LTS.3 integration run passed. The r5.2 run passed query
+generation and schema reconstruction. Its Remote Function PLAN cases returned
+`Internal` for optimizer versions 1–9, as observed on r5.1.
 
 These are the checked-in selections, not a live release-discovery result.
 `verify-managed` requires `TEST_REAL_SPANNER_DATABASE` and configured credentials;

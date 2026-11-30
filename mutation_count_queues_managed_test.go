@@ -93,14 +93,6 @@ func replayManagedQueueCounts(f managedMutationFixture) managedQueueReplaySummar
 				s.Cases = append(s.Cases, item)
 				continue
 			}
-			if strings.HasPrefix(o.ID, "delete/assert-rows/") && strings.Contains(err.Error(), "but: ASSERT_ROWS_MODIFIED") {
-				// The service accepted these DELETE controls, but the pinned
-				// parser cannot represent their trailing assertion. Preserve the
-				// exact measured SQL; stripping it would change the input identity.
-				s.ScopeGaps = append(s.ScopeGaps, o.ID+": DELETE ASSERT_ROWS_MODIFIED is outside the pinned parser")
-				s.Cases = append(s.Cases, item)
-				continue
-			}
 			s.Errors = append(s.Errors, o.ID+": "+err.Error())
 			continue
 		}
@@ -208,13 +200,8 @@ func TestMutationCountManagedQueueIgnoreFollowup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s.Records != 43 || s.Measured != 32 || s.Modeled != 30 || s.Contains != 30 || s.Refined != 30 || s.QueryReports != 2 || len(s.ScopeGaps) != 2 || len(s.Errors) != 0 || len(s.Disagreements) != 0 {
+	if s.Records != 43 || s.Measured != 32 || s.Modeled != 32 || s.Contains != 32 || s.Refined != 32 || s.QueryReports != 2 || len(s.ScopeGaps) != 0 || len(s.Errors) != 0 || len(s.Disagreements) != 0 {
 		t.Fatalf("incomplete follow-up replay: records=%d measured=%d modeled=%d contains=%d refined=%d queries=%d gaps=%v errors=%v disagreements=%v", s.Records, s.Measured, s.Modeled, s.Contains, s.Refined, s.QueryReports, s.ScopeGaps, s.Errors, s.Disagreements)
-	}
-	for _, gap := range s.ScopeGaps {
-		if !strings.Contains(gap, "DELETE ASSERT_ROWS_MODIFIED") {
-			t.Fatal("unexpected follow-up scope gap", gap)
-		}
 	}
 	conflicts, rwRenewals, insertionChecks, zeroInserts := 0, 0, 0, 0
 	for _, o := range f.Observations {
