@@ -40,6 +40,9 @@ func planAccessPathJSONSchema() map[string]interface{} {
 	for _, key := range keys {
 		required = append(required, key)
 	}
+	// Keep the report-only fields optional for previously generated reports.
+	properties["effective_key_columns"] = stringListSchema("Schema-derived scan key in index order, including missing base primary key columns. Empty when unknown.")
+	properties["effective_key_count"] = map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0, "description": "Schema-derived scan key width; null when unknown."}
 	properties["catalog_index_name"] = stringSchema("Resolved physical index name; scan_target retains the backend spelling.")
 	properties["index_origin"] = enumSchema([]interface{}{"ddl", "observed_snapshot"}, "Source of regular-index catalog facts.")
 	properties["managed"] = boolSchema("Whether the observed regular index is managed by the backend.")

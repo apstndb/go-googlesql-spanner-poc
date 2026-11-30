@@ -904,7 +904,15 @@ metadata from DDL declarations and inferred FK associations. The same reconciled
 index catalog feeds mutation accounting. Generated index names come from metadata;
 constraint selectors require a unique managed-key prefix and retain their inferred
 status. Ambiguous target aliases keep unknown facts. Missing facts are empty or
-null. Counts exclude implicit base-table primary-key suffixes.
+null.
+
+The JSON and YAML report fields `effective_key_columns` and
+`effective_key_count` describe the scan key derived from the schema. For a
+regular secondary index with a known base primary key, they include primary-key
+columns absent from the index key, in primary-key order. For a base table they describe its primary key. An unresolved target or
+missing key metadata results in an empty list and a null count. Managed indexes
+also leave these effective fields unknown. CEL continues to use the shared
+normalized fields, including `key_columns` and `declared_key_count`.
 
 `has_seek_condition`, `has_residual_condition`, `has_timestamp_condition` and
 `has_search_condition` come from typed child links. Their corresponding
@@ -929,6 +937,9 @@ range bounds, scan direction, or their runtime selectivity.
 positive integer or null. In particular, zero never means "no seek": an equality
 prefix with a later key left residual can also report zero. Use typed condition
 signals and column evidence to prove that the required predicates participate.
+A `Split Range` remains under its distribution operator in the rendered
+plan and appears as a typed `operator_edges` entry in a full JSON or YAML
+report. It can coexist with `full_scan: true` on a child scan.
 Backend expression spellings remain optimizer/version sensitive; prefer column
 and topology checks over whole-expression text equality when possible.
 
@@ -970,8 +981,10 @@ and search/vector catalog enrichment remain follow-up work. A centroid scan's
 full-scan flag must not be interpreted as a full scan of application base rows.
 
 `--annotate seekability` enriches the rendered metadata with `k/N` on a private
-plan copy. It does not change CEL inputs, raw metadata or digests. Zero, unknown
-key counts and k greater than the declared key count retain their raw values.
+plan copy, where `N` is the schema-derived effective key width. It does not
+change CEL inputs, raw metadata or digests. Zero, unknown key widths and k
+greater than the effective key width retain their raw values. Absent metadata
+stays absent.
 The annotation uses the pinned stock renderer and needs no external workspace
 replacement.
 
