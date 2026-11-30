@@ -40,8 +40,8 @@ github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054 h1:qmZnzMCJ4K
 github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054/go.mod h1:cLrG2DsQkdvmcsaI+AOrO18MvD/fV+gINjYneptn9oM=
 github.com/apstndb/spanemuboost v0.4.11 h1:b0oD5FHie/eyOKtl9hQWc1+GdC7KfdpV0rsyPMrMLog=
 github.com/apstndb/spanemuboost v0.4.11/go.mod h1:urUe85EvqomWV4vCj2pALluNhIksbu9RAQZufgq1b8E=
-github.com/apstndb/spannerplan v0.3.2 h1:gOM0WK2nfK1umfDN5yyQXQ20WUkI6FCXLzlMoDAdcnE=
-github.com/apstndb/spannerplan v0.3.2/go.mod h1:zVUS187Z4DGaJekIBt2E1JYb9UMKQ7s5ZZo3HOr522E=
+github.com/apstndb/spannerplan v0.3.3 h1:ej0V2dfyKnDeahSXC1yMhHbXRwwzG8v4R78V1EfEzDw=
+github.com/apstndb/spannerplan v0.3.3/go.mod h1:zVUS187Z4DGaJekIBt2E1JYb9UMKQ7s5ZZo3HOr522E=
 github.com/cenkalti/backoff/v4 v4.3.0 h1:MyRJ/UdXutAwSAT+s3wNd7MfTIcy71VQueUuFK343L8=
 github.com/cenkalti/backoff/v4 v4.3.0/go.mod h1:Y3VNntkOUPxTVeUxJ/G5vcM//AlwfmyYozVcomhLiZE=
 github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=

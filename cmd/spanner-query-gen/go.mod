@@ -110,7 +110,7 @@ require (
 require (
 	cloud.google.com/go/spanner v1.96.2
 	github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261112055308-0c08dadcc78d
-	github.com/apstndb/spannerplan v0.3.2
+	github.com/apstndb/spannerplan v0.3.3
 	github.com/goccy/go-yaml v1.19.2
 	github.com/samber/lo v1.53.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
