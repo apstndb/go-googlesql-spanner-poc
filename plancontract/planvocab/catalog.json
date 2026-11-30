@@ -410,7 +410,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/omni_runtime_test.go",
-        "sha256": "7b15caeb1d70d07709c9aada769cbcffa582f53976586906272bfd7b52e4f38d"
+        "sha256": "ed15f5111381c6b039bf00b83992ebce486198b5c92d6b3640fd642cfb04aae8"
       },
       {
         "path": "tools/spanner-query-plan-shape/optimizer_v9_cases.go",
