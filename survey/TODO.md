@@ -38,6 +38,13 @@
 - [x] Document ordering guarantees and preserve partial-schema exports whose
   external dependencies are intentionally outside the supplied metadata.
 
+## Refresh pinned Omni patches (2026-11-30)
+
+- [x] Pin LTS.3 as the default and r5.2 as the alternative on amd64 and arm64.
+- [x] Capture the LTS.3 catalogs and run both contexts on Linux arm64.
+- [x] LTS.3 passed all three suites. r5.2 passed the query generator and schema
+  reconstruction; the existing Remote Function PLAN failure persists.
+
 ## Refresh container runtimes (2026-11-08)
 
 - [x] Upgrade spanemuboost to v0.4.10-alpha.1 and pin Emulator 1.5.59 and
