@@ -102,7 +102,7 @@ func main() {
 	printSchemaSummary(schema)
 
 	// Convert to DDL
-	ddls, err := schema.ToDDLStatements()
+	ddls, err := schema.ToDDLStrings()
 	if err != nil {
 		log.Fatalf("Failed to convert to DDL: %v", err)
 	}
@@ -110,7 +110,7 @@ func main() {
 	fmt.Println("=== Generated DDL ===")
 	fmt.Println()
 	for _, d := range ddls {
-		fmt.Println(d.SQL() + ";")
+		fmt.Println(d + ";")
 		fmt.Println()
 	}
 }

@@ -1,5 +1,11 @@
 # TODO
 
+## Search index reconstruction (2026-11-27)
+
+- [x] Recover token, stored, partition and sort columns from live and historical metadata.
+- [x] Preserve array-element partitions in SQL exports and make the typed AST boundary explicit.
+- [x] Compare reconstructed statements with service DDL and exercise the standalone survey module.
+
 ## Managed vector index options (2026-11-19 JST)
 
 - [x] Recognize the live `VECTOR` index type and preserve round trips for `VECTOR_INDEX` snapshots produced by `FromDDLStatements`.

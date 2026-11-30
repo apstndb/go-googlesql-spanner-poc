@@ -106,6 +106,26 @@ therefore never emits `CREATE LOCALITY GROUP` for the built-in `default` group
 groups, including optionless groups preserved in `Schema.LocalityGroups`, are
 unchanged.
 
+### Search indexes partitioned by array elements
+
+Use `Schema.ToDDLStrings()` to export a GoogleSQL search index with
+`UNNEST(Tracks) AS Track PARTITION BY Track`. The exporter reads the source
+column and alias from `INDEXES.SEARCH_UNNEST`. memefish v0.8.1 has no field
+for this clause. `ToDDLStatements()` reports the index name and returns an
+error for the whole typed export. Ordinary search indexes support both APIs.
+
+`INDEX_COLUMNS.ORDINAL_POSITION` orders the token columns. A token column
+can have NULL `COLUMN_ORDERING`. A stored column has a NULL ordinal, so its
+original position within `STORING` cannot be recovered from the catalog.
+`SEARCH_PARTITION_BY` and `SEARCH_ORDER_BY` identify the physical keys, and
+an order key's `INDEX_COLUMNS.COLUMN_ORDERING` supplies its direction.
+For earlier AST snapshots the base table's column type can identify a token
+key. The exporter reports an error if an ASC key lacks both its type and its
+partition or sort role. The [DDL reference](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/data-definition-language#create_search_index)
+places comma-separated `UNNEST` clauses before `STORING`. The managed receipt
+contains a single unquoted pair. Quoted pairs are covered by defensive
+decoding tests.
+
 ### Scalar-expression indexes — live metadata, no memefish AST
 
 Managed Spanner and the pinned Spanner Omni runtime accepted GoogleSQL index

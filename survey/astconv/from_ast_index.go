@@ -179,7 +179,7 @@ func fromCreateSearchIndex(s *Schema, csi *ast.CreateSearchIndex) error {
 			IndexType:       "SEARCH",
 			ColumnName:      tlp.Name,
 			OrdinalPosition: &ordinal,
-			ColumnOrdering:  new("ASC"),
+			SpannerType:     new("TOKENLIST"),
 		})
 	}
 
