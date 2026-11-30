@@ -23,6 +23,23 @@
             "null"
           ]
         },
+        "effective_key_columns": {
+          "description": "Schema-derived scan key in index order, including missing base primary key columns. Empty when unknown.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "effective_key_count": {
+          "description": "Schema-derived scan key width; null when unknown.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "filter_index": {
           "minimum": 0,
           "type": [

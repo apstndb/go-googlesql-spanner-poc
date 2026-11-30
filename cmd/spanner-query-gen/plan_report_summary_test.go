@@ -13,7 +13,6 @@ import (
 
 	spanalyzer "github.com/apstndb/spanalyzer"
 	"github.com/apstndb/spanalyzer/internal/querygen"
-	"github.com/apstndb/spanalyzer/plancontract"
 	"github.com/apstndb/spanemuboost"
 	"github.com/goccy/go-yaml"
 )
@@ -114,7 +113,7 @@ func TestPlanReportSummaryEmptyAccessPathsAndRejectedMarkdown(t *testing.T) {
 	report := newPlanReportInvariantTestReport(t)
 	report.Summary = true
 	projected := summarizePlanReport(report)
-	if paths, ok := projected.Queries[0].AccessPaths.([]plancontract.AccessPath); !ok || paths == nil {
+	if paths, ok := projected.Queries[0].AccessPaths.([]planReportAccessPath); !ok || paths == nil {
 		t.Fatalf("successful empty access_paths must be []: %#v", projected.Queries[0].AccessPaths)
 	}
 	if err := writePlanReport(&bytes.Buffer{}, "markdown", report); err == nil {

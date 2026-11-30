@@ -626,9 +626,11 @@ result struct; other result modes retain their row-struct requirement.
 
 Reports and CEL expose scan-local `access_paths`, including seek/residual
 expressions, proven column references and catalog key facts. Add
-`--annotate seekability` to render positive range-key metadata as `k/N` without
-changing raw plans or contract inputs. See [Plan Contracts](PLAN_CONTRACTS.md#logical-access-paths-and-predicates)
-for scoped checks, variant IDs and the partial-report boundary.
+`--annotate seekability` to render positive range-key metadata as `k/N` using the
+effective key width, including implicit primary-key columns on regular secondary
+indexes. The annotation leaves raw plans and contract inputs intact. See
+[Plan Contracts](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) for
+scoped checks, variant IDs and the partial-report boundary.
 
 `plan-report` uses the same Omni plan source for review artifacts. It also
 attaches to `SPANEMUBOOST_ENDPOINT_FILE` or `SPANEMUBOOST_OMNI_URI` when set:

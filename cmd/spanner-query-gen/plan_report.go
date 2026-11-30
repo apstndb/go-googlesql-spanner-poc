@@ -345,7 +345,7 @@ type planReportQuery struct {
 	OperatorFamilyCounts  map[string]int                            `json:"operator_family_counts,omitempty" yaml:"operator_family_counts,omitempty"`
 	NormalizedOperators   []planReportOperator                      `json:"normalized_operators,omitempty" yaml:"normalized_operators,omitempty"`
 	OperatorEdges         []planReportOperatorEdge                  `json:"operator_edges,omitempty" yaml:"operator_edges,omitempty"`
-	AccessPaths           []plancontract.AccessPath                 `json:"access_paths,omitempty" yaml:"access_paths,omitempty"`
+	AccessPaths           []planReportAccessPath                    `json:"access_paths,omitempty" yaml:"access_paths,omitempty"`
 	Plan                  string                                    `json:"plan,omitempty" yaml:"plan,omitempty"`
 	Error                 string                                    `json:"error,omitempty" yaml:"error,omitempty"`
 	OptimizerNotPinned    bool                                      `json:"optimizer_not_pinned,omitempty" yaml:"optimizer_not_pinned,omitempty"`
@@ -399,7 +399,7 @@ func (q planReportQuery) serialized() serializedPlanReportQuery {
 		operatorEdges = edges
 		paths := q.AccessPaths
 		if paths == nil {
-			paths = []plancontract.AccessPath{}
+			paths = []planReportAccessPath{}
 		}
 		accessPaths = paths
 	}
@@ -757,7 +757,7 @@ func buildPlanReportWithAnalyzer(ctx context.Context, config querygen.QueryCodeg
 		}
 		normalizedOperators := planReportOperators(queryPlan)
 		operatorEdges := planReportOperatorEdges(queryPlan)
-		accessPaths := plancontract.NormalizeAccessPaths(queryPlan, scanTargetsBySource[catalog])
+		accessPaths := planReportAccessPaths(queryPlan, scanTargetsBySource[catalog])
 		var rendered string
 		if !opts.Summary {
 			rendered, err = renderPlanReportTree(queryPlan, accessPaths, opts)
@@ -1225,6 +1225,10 @@ func applyPlanContracts(report *planReport, contracts planContractsFile) error {
 func planContractReport(report planReport) plancontract.Report {
 	queries := make([]plancontract.Query, 0, len(report.Queries))
 	for _, query := range report.Queries {
+		var accessPaths []plancontract.AccessPath
+		for _, path := range query.AccessPaths {
+			accessPaths = append(accessPaths, path.AccessPath)
+		}
 		queries = append(queries, plancontract.Query{
 			TargetID:              planReportQueryTargetID(query),
 			Name:                  query.Name,
@@ -1240,7 +1244,7 @@ func planContractReport(report planReport) plancontract.Report {
 			OperatorFamilyCounts:  query.OperatorFamilyCounts,
 			NormalizedOperators:   query.NormalizedOperators,
 			OperatorEdges:         query.OperatorEdges,
-			AccessPaths:           query.AccessPaths,
+			AccessPaths:           accessPaths,
 			Error:                 query.Error,
 			OptimizerNotPinned:    query.OptimizerNotPinned,
 			PlanEnvironmentNotes:  query.PlanEnvironmentNotes,

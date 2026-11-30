@@ -2,7 +2,6 @@ package main
 
 import (
 	spanalyzer "github.com/apstndb/spanalyzer"
-	"github.com/apstndb/spanalyzer/plancontract"
 )
 
 const planReportSummaryVersionV1Alpha = "v1alpha-plan-summary-v1"
@@ -106,7 +105,7 @@ func summarizePlanReport(report planReport) planReportSummary {
 		if query.Status == "ok" {
 			paths := query.AccessPaths
 			if paths == nil {
-				paths = []plancontract.AccessPath{}
+				paths = []planReportAccessPath{}
 			}
 			q.AccessPaths = paths
 		}
