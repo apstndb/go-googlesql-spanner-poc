@@ -58,6 +58,7 @@ five-module layout.
 | Configure catalogs and emitted Go | [Minimal Config](#minimal-config) |
 | Analyze and explicitly measure mutation counts | [Runnable mutation-count workflow](#runnable-mutation-count-workflow) |
 | Choose among finite SQL variants | [Closed SQL choices](#closed-sql-choices) |
+| Compare seekable key sizes | [Compare seekable key sizes](#compare-seekable-key-sizes) |
 | Evaluate plan-report contracts | [Plan-report contracts](#plan-report-contracts) |
 | Analyze federated queries | [EXTERNAL_QUERY](#external_query) and [Spanner External Datasets](#spanner-external-datasets) |
 | Generate Mutation API or DML writes | [Writes](#writes) |
@@ -474,6 +475,10 @@ Usage of spanner-query-gen plan-report:
         fail when no Spanner query targets are available
   -runtime-targets string
         runtime target registry file for cold starts; default uses pins bundled with this binary
+  -seek-compare string
+        compare SEEKABLE_KEY_SIZE for one registered query name or target ID
+  -seekable-key-sizes string
+        comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)
   -stable
         omit volatile metadata from report output
   -summary
@@ -481,6 +486,44 @@ Usage of spanner-query-gen plan-report:
   -wrap-width int
         maximum rendered plan width; 0 disables wrapping
 ```
+
+## Compare seekable key sizes
+
+Choose a registered Spanner GoogleSQL SELECT with one direct table reference
+and an explicit table `FORCE_INDEX` hint. For example, register
+`SingersInRange` with this SQL:
+
+```sql
+SELECT SingerId, FirstName, LastName
+FROM Singers@{FORCE_INDEX=SingersByFirstLastName}
+WHERE FirstName >= 'A' AND FirstName < 'C'
+  AND LastName >= 'M' AND LastName < 'T'
+  AND SingerId BETWEEN 2 AND 5
+```
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config querygen.yaml --seek-compare SingersInRange \
+  --seekable-key-sizes 0,1,2,3,4 --optimizer-version 9
+```
+
+The comparison always starts with the size omitted while keeping
+`FORCE_INDEX`. It then tests the listed sizes (default `0,1,2,3,4`, allowed
+values `0` through `16`). All variants retain the query's other hints, typed
+plan-report parameter values, and optimizer options. A query name uses its
+canonical SQL shape. To select another registered shape, pass its exact
+`target_id` from an ordinary plan report. The omitted-size row keeps that
+target ID. When using `--contracts` with a comparison, select contracts
+for the reported targets. Contracts for queries outside the comparison
+will be reported as not evaluated.
+
+Markdown includes a table with each requested and reported size, condition
+columns by scan, and the owners of `Split Range` edges. The full plans below
+the table contain the condition expressions. JSON and YAML include a
+`seek_comparison` object per variant with the source target ID, fixed index,
+requested size (`null` for omitted), and any gRPC error code. An error stays
+on the variant that produced it. This uses Omni `AnalyzeQuery` to obtain
+structural plans. Runtime counters and latency require `PROFILE`.
 
 ## Minimal Config
 

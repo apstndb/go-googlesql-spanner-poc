@@ -36,6 +36,7 @@ type planReportSummarySource struct {
 }
 
 type planReportSummaryQuery struct {
+	SeekComparison        *planReportSeekComparison                 `json:"seek_comparison,omitempty"`
 	MutationCounts        map[string]spanalyzer.MutationCountReport `json:"mutation_counts,omitempty"`
 	MutationCountError    string                                    `json:"mutation_count_error,omitempty"`
 	TargetID              string                                    `json:"target_id"`
@@ -85,6 +86,7 @@ func summarizePlanReport(report planReport) planReportSummary {
 	}
 	for _, query := range report.Queries {
 		q := planReportSummaryQuery{
+			SeekComparison:        query.SeekComparison,
 			MutationCounts:        query.MutationCounts,
 			MutationCountError:    query.MutationCountError,
 			TargetID:              query.TargetID,
