@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-11-29",
+  "recorded_on": "2026-11-30",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
     "catalog-identity-20260906/probe.go.txt": "adc1c9869760432b65d7af4aef306a41c51967f2091bf7329acadab4b6ec5db3",
@@ -2768,6 +2768,10 @@
     "seek-prefix-units-20261129/plan-examples.json": "1eae272a8fae8a2d79204490b16ea49da8c724d754d89be46b975c8ccaae1fbd",
     "seek-prefix-units-20261129/probe.go.txt": "4c6308ee5f0a1e3d80fca4ff833f3e58dee3bf0dfb92dc6c55928baa4536b876",
     "seek-prefix-units-20261129/profiles.csv": "bdd641a3c41a2364af8982ba26f5e6d6c5a130175f769650ae0cceafa4ac8d48",
-    "seek-prefix-units-20261129/receipt.json": "aee8157390a6b3c898fd8a718c36fe57dbbfa7e4ca1f13f954950e5a4d2a9599"
+    "seek-prefix-units-20261129/receipt.json": "aee8157390a6b3c898fd8a718c36fe57dbbfa7e4ca1f13f954950e5a4d2a9599",
+    "seek-prefix-units-20261129/model-controls/comparison.json": "5b5296904e1c3c328cef0b77ca2366d86b3a0bc2b5d063421e74969a1e71bac8",
+    "seek-prefix-units-20261129/model-controls/fixture.json": "1038d7bce6b4ea08b2647531c4b163ff26b547d52093568690cc3cdd5e544c0b",
+    "seek-prefix-units-20261129/model-controls/review-controls/fixture.json": "fe8c3267afc48b8ad246bede8d47872579f2c258812a321d6a788f40611c7c1b",
+    "seek-prefix-units-20261129/model-controls/review-controls/profiles.json": "03acb6248e5495190098a59420720b8f1d4f6e34ee50a0b1ea650ef7609b2a2e"
   }
 }
