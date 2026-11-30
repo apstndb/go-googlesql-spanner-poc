@@ -351,11 +351,9 @@ func (s *Schema) buildCreateTable(
 		primaryKeys = append(primaryKeys, indexKey(pk.ColumnName, dir))
 	}
 	if primaryKeyDeclared && len(primaryKeys) == 0 {
-		// memefish v0.8.1 cannot serialize the trailing empty-key form because
-		// CreateTable.SQL checks len(PrimaryKeys), but TablePrimaryKey.SQL can
-		// emit the service-equivalent table-constraint form. Managed Spanner and
-		// Omni 2026.r2.1-beta both accept it and canonicalize it to the trailing
-		// PRIMARY KEY() form.
+		// Preserve the existing table-constraint output for a declared empty key.
+		// Managed Spanner and Omni 2026.r2.1-beta accept this form and
+		// canonicalize it to trailing PRIMARY KEY().
 		tableConstraints = append(tableConstraints, &ast.TableConstraint{
 			Constraint: &ast.TablePrimaryKey{},
 		})

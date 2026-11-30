@@ -10,9 +10,9 @@ import (
 	"github.com/cloudspannerecosystem/memefish/token"
 )
 
-// memefish v0.8.1 has no queue DDL AST. This write-only adapter recognizes
-// statement-leading CREATE QUEUE tokens and reuses CREATE TABLE's shared
-// column/key grammar. It never rewrites strings, comments or identifiers and
+// The mutation-count catalog reuses CREATE TABLE's column and key conversion.
+// This adapter recognizes statement-leading CREATE QUEUE tokens so the shared
+// table conversion can also construct the write-only queue catalog. It never rewrites strings, comments or identifiers and
 // does not register queue TVFs in the ordinary query analyzer. See the write
 // analysis design's upstream constraints section before extending this grammar:
 // knowledge/research/write-analysis/mutation-count-alternatives-20261110.md#upstream-constraints-and-workarounds.
