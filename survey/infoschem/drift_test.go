@@ -131,11 +131,11 @@ func acceptedSpannerSysSurfaces(target string) []acceptedSpannerSysSurface {
 	switch target {
 	case "omni":
 		// The pinned r2 observation is retained; later r4/r5 samples expose 598.
-		return []acceptedSpannerSysSurface{{tables: 50, columns: 539, knownAbsent: 93}, {tables: 51, columns: 598, knownAbsent: 34}}
+		return []acceptedSpannerSysSurface{{tables: 50, columns: 539, knownAbsent: 99}, {tables: 51, columns: 598, knownAbsent: 40}}
 	case "real_spanner":
-		// November 3/5 independent samples match 52/624. Historical surfaces stay
-		// in research evidence instead of weakening this current managed gate.
-		return []acceptedSpannerSysSurface{{tables: 52, columns: 624, knownAbsent: 8}}
+		// The November 30 managed capture advertises all six lock-latency
+		// distribution columns. Earlier surfaces remain in their dated evidence.
+		return []acceptedSpannerSysSurface{{tables: 52, columns: 630, knownAbsent: 8}}
 	default:
 		return nil
 	}
@@ -155,11 +155,12 @@ func TestAcceptSpannerSysSurface(t *testing.T) {
 		knownAbsent int
 		want        bool
 	}{
-		{name: "omni pinned", target: "omni", tables: 50, columns: 539, knownAbsent: 93, want: true},
+		{name: "omni pinned", target: "omni", tables: 50, columns: 539, knownAbsent: 99, want: true},
+		{name: "omni current", target: "omni", tables: 51, columns: 598, knownAbsent: 40, want: true},
 		{name: "omni post-rollout rejected", target: "omni", tables: 50, columns: 587, knownAbsent: 8},
 		{name: "omni legacy known-absent rejected", target: "omni", tables: 50, columns: 539, knownAbsent: 8},
-		{name: "real current", target: "real_spanner", tables: 52, columns: 624, knownAbsent: 8, want: true},
-		{name: "real historical rejected", target: "real_spanner", tables: 50, columns: 539, knownAbsent: 93},
+		{name: "real current", target: "real_spanner", tables: 52, columns: 630, knownAbsent: 8, want: true},
+		{name: "real historical rejected", target: "real_spanner", tables: 50, columns: 539, knownAbsent: 99},
 		{name: "real mixed rejected", target: "real_spanner", tables: 50, columns: 587, knownAbsent: 56},
 		{name: "real old pin rejected", target: "real_spanner", tables: 50, columns: 539, knownAbsent: 8},
 		{name: "unknown target", target: "emulator", tables: 50, columns: 539, knownAbsent: 56},

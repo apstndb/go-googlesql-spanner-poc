@@ -41,8 +41,8 @@ func TestRegistryDescriptorsCoverKnownSurface(t *testing.T) {
 			shapes[canonical] = true
 		}
 	}
-	if columnCount != 632 {
-		t.Errorf("column descriptors = %d, want 632", columnCount)
+	if columnCount != 638 {
+		t.Errorf("column descriptors = %d, want 638", columnCount)
 	}
 	if !sort.StringsAreSorted(tableNames) {
 		t.Errorf("table descriptors are not sorted: %v", tableNames)
