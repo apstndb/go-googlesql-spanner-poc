@@ -60,7 +60,7 @@ The two Omni plan suites share one runtime in `verify-containers`, avoiding a
 second cold container startup.
 
 The current defaults are Emulator `1.5.59` and Omni `2026.r4-lts.3`. The
-three container-consuming modules use spanemuboost `v0.4.10`, whose
+three container-consuming modules use spanemuboost `v0.4.11`, whose
 Omni startup support remains experimental. Omni `2026.r5.2` is an explicitly
 selectable alternative in the same registry, with its own platform digests:
 
