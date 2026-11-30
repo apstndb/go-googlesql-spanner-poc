@@ -23,6 +23,7 @@ the latest public release. Use the engine histories for a chronological view.
 | Runtime and observation scope | Research Note |
 | --- | --- |
 | Managed GoogleSQL, 2026-11-29 JST and Omni r4 LTS.3, 2026-11-28 JST | [Composite index seek counts](seek-count-prefix-units-20261129.md). All 707 profiles agree on seek counts, scanned rows and captured plan fields. |
+| Managed, Omni r4 LTS.3 / r5.2 and Emulator 1.5.59, 2026-11-27 UTC | [Query limits, graph casts and array-partitioned search indexes](managed-revalidation-20261127.md). Both managed dialects at the 10,000-parameter boundary, newly successful graph casts, repeated-value search and two rejected reconstructed indexes. |
 | Managed GoogleSQL, 2026-11-25 22:56–23:13 JST | [GoogleSQL frontend release comparisons](googlesql-release-deltas-20261125.md). Seven upstream release pairs and 72 managed probes, including nested JSON casts and secure context. |
 | Managed, Omni r4 LTS.3 / r5.2 and Emulator 1.5.59, 2026-11-25 JST | [GoogleSQL catalog comparison](managed-omni-emulator-catalogs-20261125.md). Measured system columns and optimizer-version reads on four targets, with two managed replays. |
 | Managed, Omni r5.2 and Emulator 1.5.59, 2026-11-24 UTC | [Managed placement metadata and function privileges](managed-placements-and-omni-privileges-20261124.md). A 272-query managed replay and a restricted-role comparison on both local engines. |

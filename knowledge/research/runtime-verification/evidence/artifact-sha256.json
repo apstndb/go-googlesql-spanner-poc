@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-11-29",
+  "recorded_on": "2026-11-30",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
     "catalog-identity-20260906/probe.go.txt": "adc1c9869760432b65d7af4aef306a41c51967f2091bf7329acadab4b6ec5db3",
@@ -2768,6 +2768,23 @@
     "seek-prefix-units-20261129/plan-examples.json": "1eae272a8fae8a2d79204490b16ea49da8c724d754d89be46b975c8ccaae1fbd",
     "seek-prefix-units-20261129/probe.go.txt": "4c6308ee5f0a1e3d80fca4ff833f3e58dee3bf0dfb92dc6c55928baa4536b876",
     "seek-prefix-units-20261129/profiles.csv": "bdd641a3c41a2364af8982ba26f5e6d6c5a130175f769650ae0cceafa4ac8d48",
-    "seek-prefix-units-20261129/receipt.json": "aee8157390a6b3c898fd8a718c36fe57dbbfa7e4ca1f13f954950e5a4d2a9599"
+    "seek-prefix-units-20261129/receipt.json": "aee8157390a6b3c898fd8a718c36fe57dbbfa7e4ca1f13f954950e5a4d2a9599",
+    "managed-recheck-20261127/fixture-results.json": "12a5ac4df4bf8f1c7999a05a5eadad5415b8522eebbba5c575a3f4a5ae8857ff",
+    "managed-recheck-20261127/fixtures.json": "9bca4d88b5e5e0d670a4ff1b28906a85a2183855817714b1ab2b294024df68b6",
+    "managed-recheck-20261127/quota.go.txt": "c529034217fbc82974fbd3638454ce3d4a97520bc84e183300abe5a3a47bc2bd",
+    "managed-recheck-20261127/receipt.json": "5a09926ab7a6ee1f792171d75894b5498f3cbb342afa22a1327873730ed0ac43",
+    "managed-recheck-20261127/registered-seek-null-and-or.json": "abae359556d859c592893d01a977575317e46aaed6a4b9d5b91c245b8b6a7646",
+    "managed-recheck-20261127/search-index-ddl.go.txt": "d9ecf7a71579f63ebb7caf1a43c544d44ff5125fa71326bce503fdae04cdd2d0",
+    "managed-recheck-20261127/search-index-replay.json": "f81e4354a70110b569fee1374f4603a25366fae5d650c80a32c3f3ce58fbcb06",
+    "managed-recheck-20261127/seek-all-ranges-managed-and-omni.json": "11586d8ce18afb64d02458b378d70a37576ff0865260569109eb0aad2da35c86",
+    "managed-recheck-20261127/seek-count-discrete.json": "ee0c17337c535c70770724707c916981ab64892f81016ba48a7dfd14586f2349",
+    "managed-recheck-20261127/seek-count-prefix-factor.json": "45382a2d06bea6f0274865af739d4f7c48984e2f6093ffb7b6dd2fe203c9385d",
+    "managed-recheck-20261127/seek-optimizer-versions.json": "d71c0639b53498f5b625d0ca9f73be6fd6c8c73722f55da434ea7a0a3784f484",
+    "managed-recheck-20261127/seek-prefix-managed-matrix.json": "c3378183e5b2e8d349ff665eaf41371ad1ec81087d8099e7d716ac23bcc0d5a1",
+    "managed-recheck-20261127/seek-prefix-managed-placement.json": "c845ae0485776e175f35661937caa2e1a25dd898dba2f6f1db75216090bc9bdb",
+    "managed-recheck-20261127/seek-prefix-managed.json": "a0a9301d175c7c41b946f9efbce1c6c2218e072f6f4b03dbec701fce1614bbb5",
+    "managed-recheck-20261127/seek-prefix-no-deletes-omni.json": "c932294259dbb5d40b67161296b8408796ac16f06caf7c44539efaeb7b83260a",
+    "managed-recheck-20261127/seek-prefix-omni.json": "a7419834e5836370ff085c9eb01619c83a76c6b6a3290bb807df3c4c92f30eb1",
+    "managed-recheck-20261127/seek-size-managed-matrix.json": "49a0ad303e90e6508f6232d91ca9f848584afab3de2aa84a521793d601c4fa6a"
   }
 }
