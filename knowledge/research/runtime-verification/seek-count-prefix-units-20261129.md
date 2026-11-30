@@ -1,7 +1,7 @@
 ---
 type: Research Note
 title: Seek counts across nested index prefixes on managed Spanner and Omni
-description: A 707-profile replay checks which composite index prefixes add seeks, when a limit stops traversal, and how equality and disjoint ranges change the observed counts.
+description: Managed and Omni comparisons of composite-key seek counts, with model controls for early LIMIT, bounded key ranges and disjoint intervals.
 tags: [managed-spanner, spanner-omni, google-sql, query-plan, seekable-key-size, runtime-verification]
 status: draft
 sources:
@@ -20,6 +20,18 @@ sources:
   - id: probe
     resource: evidence/seek-prefix-units-20261129/probe.go.txt
     title: Go PROFILE capture source
+  - id: model-fixture
+    resource: evidence/seek-prefix-units-20261129/model-controls/fixture.json
+    title: Exact ten-row fixture and the 32-profile model control matrix
+  - id: model-comparison
+    resource: evidence/seek-prefix-units-20261129/model-controls/comparison.json
+    title: Paired model control profiles, predictions and cleanup receipt
+  - id: review-fixture
+    resource: evidence/seek-prefix-units-20261129/model-controls/review-controls/fixture.json
+    title: Ten-row fixture and model-discrimination SQL
+  - id: review-profiles
+    resource: evidence/seek-prefix-units-20261129/model-controls/review-controls/profiles.json
+    title: Paired managed and Omni review controls, predictions and projected PROFILE fields
   - id: scan-operator
     resource: https://docs.cloud.google.com/spanner/docs/query-operators-leaf#scan
     title: Official Scan properties and statistics
@@ -27,7 +39,8 @@ sources:
 
 # Seek counts across nested index prefixes on managed Spanner and Omni
 
-Managed Spanner and Omni agreed on all **707 GoogleSQL PROFILE pairs**.
+Managed Spanner and Omni agreed on **771 GoogleSQL PROFILE pairs** across
+the initial 707-profile suite and two 32-profile suites on a ten-row fixture.
 Both returned the same row multisets and reported the same Scan Seek Count
 (including absence), query-level scanned rows, effective key sizes and
 captured plan projection. For the original 40-row fixture, filtering only
@@ -119,19 +132,111 @@ case gave the same counts for literal IN, IN UNNEST, and equivalent OR.
 At the leaf level, both IN forms added one seek per pair in the six-pair
 two-point control. These are results for those specific discrete plans.[^profiles]
 
+## Model checks on a separate ten-row fixture
+
+On November 29 JST, managed Spanner and Omni `2026.r4-lts.3` agreed on all
+32 profiles of the same ten-row fixture at optimizer version 9 with
+`AUTO_PARAMETER='AUTO'`. All profiles returned only `SingerId = 100`.
+The comparisons include `Seek Count` and its absence, rows scanned,
+effective key sizes, and the captured relational plan fields. All 16
+size-3 predictions made before the Omni run also held on managed.[^model-comparison]
+
+For each name key, the half-open range and equality select the same value,
+`F02` or `L02`. The fixture has one eligible pair (`F = P = 1`), with the
+only match in the last stored pair. In index order, `LIMIT 1` stops at that
+row. `LIMIT 2` drives the scan to exhaustion. Within each predicate shape
+and size, the two limits had the same returned row, rows scanned, and
+captured plan fields apart from Seek Count.[^model-fixture][^model-comparison]
+
+| FirstName | LastName | Size 2 seeks, LIMIT 1 / 2 | Size 3 seeks, LIMIT 1 / 2 |
+| --- | --- | ---: | ---: |
+| Range | Range | 2 / 3 | 3 / 5 |
+| Equality | Range | 1 / 1 | 2 / 3 |
+| Range | Equality | 2 / 3 | 2 / 3 |
+| Equality | Equality | Omitted / omitted | 1 / 1 |
+
+The deltas fit one additional seek for each non-point range level that
+enumerates prefixes above a deeper seekable column. At size 2, a LastName
+range contributes no additional seek when FirstName is fixed. The
+equal/equal plan uses auto-generated parameters in the original run.
+Repeating all 16 LIMIT profiles on both engines with
+`AUTO_PARAMETER='OFF'` produced the same counters and results
+with literal predicates.[^model-comparison][^review-profiles]
+
+With the names unconstrained, the same fixture has nine
+`(FirstName, LastName)` pairs. The ID predicates were
+`BETWEEN 100 AND 103`, `IN UNNEST([100,200])`, and
+`IN UNNEST([100,200,300])`. IDs 200 and 300 have no rows. At size 3,
+Seek Count rose from 25 to 34 to 43 while each query read one row.
+At size 2, all three had seven seeks and read ten rows. The 25-to-34
+comparison also changes predicate form. The 34-to-43 comparison adds
+one absent point to the same `IN UNNEST` form. A separate paired control
+used `IN UNNEST([100])` for the baseline and still measured 25 seeks,
+so the all-list sequence also added nine per extra point.[^model-fixture][^model-comparison][^review-profiles]
+
+When a FirstName range covers two names, adding an absent LastName
+to a two-element list increased seeks from 7 to 9 at both sizes.
+When both lists were explicit, the 2-by-2 case had 4 seeks and the
+2-by-3 case had 6. A 3-by-2 list with one absent FirstName also had 6.
+These controls fit one position per explicit pair when both lists are
+known. The managed fixture was deleted after the replay, with
+NotFound on describe.[^model-comparison]
+
+## Competing explanations and review controls
+
+Claude Code and Antigravity both identified limits of the aggregate model.
+For the original predicates, one can assign a seek before and another
+after the children of each FirstName, or move both after the children and
+count one initial seek. These models agree on totals at each row boundary
+where LIMIT can stop. A per-seek trace would be needed to distinguish
+their ordering or map a counter increment to a storage call.
+
+Two controls make different predictions without changing the ten-row seed.
+The first checks whether a LastName upper bound stops enumeration before
+excluded pairs. The second fixes FirstName and splits a single LastName
+interval across a gap with no stored keys, or appends two empty intervals.
+An independent entry attempt for each interval predicts one extra seek for
+the gap and two for the empty intervals. A cursor that reuses a position
+across intervals or propagates exhaustion across the empty intervals
+predicts seven seeks throughout.[^review-fixture]
+
+| Review control at size 3 | Competing predictions, seeks / rows scanned | Both engines measured |
+| --- | --- | --- |
+| `LastName < 'L02'` | Bounds stop enumeration 19 / 0. Visiting excluded pairs 22 / 0 or 25 / 1, depending on leaf probes. | **19 / 0** |
+| `LastName >= 'L01' AND LastName < 'L02'` | Bounds stop enumeration 13 / 0. Visiting excluded pairs 16 / 0 or 19 / 1. | **13 / 0** |
+| One range, split across an empty gap, append two empty ranges | Independent attempts 7, 8, 9. Position reuse or shared exhaustion 7, 7, 7. All at one scanned row. | **7, 8, 9 / 1 each** |
+
+The upper-bound cases returned no rows. The disjoint cases all returned
+only ID 100. The captured plans used the same index and operator chain
+at size 3. The bounds and disjoint predicates remained in Seek Condition,
+with no Residual Condition. The counts favor bounded traversal and a
+separate counted entry for each interval in these plans. They also fit
+one underlying cursor that issues a fresh seek at each interval boundary.
+Managed Spanner reproduced the local Omni run on November 30 JST.
+All 32 pairs matched on result rows, rows scanned, Seek Count, and the
+captured plan fields. The managed read timestamp was 17:10:46 UTC on
+November 29, and the Omni timestamp was 15:23:32 UTC on the same date.
+The dedicated managed database was deleted, with NotFound on describe.[^review-profiles]
+
 ## Runtime and reproduction scope
 
-The managed replay ran on November 29, 2026 JST. All five stages used
-pinned read-only snapshots, from 04:30:10 through 04:31:14 UTC. Omni ran
-on November 28 JST with image `2026.r4-lts.3` on Linux arm64 at the
-image digest in the receipt. The main and boundary suites include optimizer
-versions 6, 7 and 9 on the original fixture. The new synthetic sweeps use
-version 9. All profiles use `AUTO_PARAMETER='AUTO'`.[^replay]
+The 707-profile suite ran on managed Spanner on November 29 JST across
+five snapshots from 04:30:10 through 04:31:14 UTC, and on Omni on
+November 28 JST. The paired ten-row model controls ran on November 29 JST.
+The paired review controls used the same seed on November 30 JST.
+All Omni runs used the same pinned `2026.r4-lts.3` Linux arm64 image.
+The 707-profile suite uses optimizer versions 6, 7 and 9 on the original
+fixture and version 9 for its synthetic sweeps. The initial comparison
+and model-control suites use `AUTO_PARAMETER='AUTO'`. The review
+controls use version 9 with `AUTO_PARAMETER='AUTO'` except for the LIMIT
+replay with explicit `AUTO_PARAMETER='OFF'`.[^replay][^model-comparison][^review-profiles]
 
 The fixture retains the exact SQL and seed data. Duplicate seed and DDL
 groups were checked for equality before reuse in the single managed
 database. Build the retained probe from the repository's `survey/`
-directory using its pinned dependencies.[^probe]
+directory using its pinned dependencies. To replay a ten-row suite, use
+`model-controls/fixture.json` or `model-controls/review-controls/fixture.json`
+as the embedded `fixture.json` when building the binary.[^probe]
 
 ```sh
 evidence=../knowledge/research/runtime-verification/evidence/seek-prefix-units-20261129
@@ -163,3 +268,7 @@ general optimizer behavior are outside the comparison.
 [^plans]: [Representative PROFILE projections](evidence/seek-prefix-units-20261129/plan-examples.json)
 [^probe]: [Go PROFILE probe](evidence/seek-prefix-units-20261129/probe.go.txt)
 [^scan-operator]: [Official Scan properties and statistics](https://docs.cloud.google.com/spanner/docs/query-operators-leaf#scan)
+[^model-fixture]: [Ten-row fixture and SQL](evidence/seek-prefix-units-20261129/model-controls/fixture.json)
+[^model-comparison]: [Paired model-control evidence](evidence/seek-prefix-units-20261129/model-controls/comparison.json)
+[^review-fixture]: [Model-discrimination SQL](evidence/seek-prefix-units-20261129/model-controls/review-controls/fixture.json)
+[^review-profiles]: [Paired review-control profiles and cleanup receipt](evidence/seek-prefix-units-20261129/model-controls/review-controls/profiles.json)

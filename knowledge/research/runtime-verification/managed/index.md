@@ -83,6 +83,7 @@ observation date.
 | 2026-11-24 17:16–17:24 UTC (November 25 JST), GoogleSQL | Recheck | All 272 first-pass statuses and field lists matched November 24. The rolling p99 again changed with the histogram window. Both catalog hashes matched the previous capture. | [Previous replay](../managed-placements-and-omni-privileges-20261124.md), [two passes and controls](../managed-omni-emulator-catalogs-20261125.md) |
 | 2026-11-25 13:56–14:13 UTC, GoogleSQL | First coverage | Casting an integer field to JSON inside a struct succeeded. Converting an integer array to an array of JSON values failed. Mapping TO_JSON over its elements succeeded. | [Upstream comparisons and managed measurements](../googlesql-release-deltas-20261125.md) |
 | 2026-11-29 04:30–04:31 UTC, GoogleSQL | Recheck | All 707 profiles reproduce the Omni prefix counts, including exhausted scans, early LIMIT and discrete-key controls. | [Composite index seek counts](../seek-count-prefix-units-20261129.md) |
+| 2026-11-29 UTC, GoogleSQL (November 29 and 30 JST) | Follow-up | Both 32-profile ten-row suites matched Omni. The second suite isolated LastName upper bounds and separate seek intervals. | [Model and review controls](../seek-count-prefix-units-20261129.md#model-checks-on-a-separate-ten-row-fixture) |
 
 ## Publication and source context
 
