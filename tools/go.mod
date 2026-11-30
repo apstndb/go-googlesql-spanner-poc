@@ -8,7 +8,7 @@ require (
 	github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054
 	github.com/apstndb/spanemuboost v0.4.10
 	github.com/apstndb/spannerplan v0.3.2
-	github.com/cloudspannerecosystem/memefish v0.8.1
+	github.com/cloudspannerecosystem/memefish v0.9.0
 	github.com/goccy/go-yaml v1.19.2
 	google.golang.org/api v0.298.0
 	google.golang.org/grpc v1.84.0

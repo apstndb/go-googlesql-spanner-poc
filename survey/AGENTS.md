@@ -158,16 +158,17 @@ observation is deliberately retained.
   External references remain allowed for partial-schema exports. The exporter
   is not a general migration planner and does not validate missing external
   objects or reconstruct dependencies hidden in opaque remote function bodies.
-  Expression indexes are loaded from `INDEX_COLUMNS.EXPRESSION`, but memefish
-  v0.8.1 cannot represent expression keys. Reconstruction therefore fails
-  closed instead of emitting the service's internal `_ExpressionIndex_*`
-  column name as user DDL.
+  Expression indexes are loaded from `INDEX_COLUMNS.EXPRESSION`. Although
+  memefish v0.9.0 can parse expression keys, both conversion directions report
+  unsupported expression keys. This preserves the existing reconstruction
+  boundary and prevents emitting a service-internal `_ExpressionIndex_*` name.
 
 ## Architectural notes that aren't obvious from the code
 
-- **Dependency: memefish v0.8.1.** The module pins `v0.8.1`. This version adds
-  `ColumnDef.PlacementKey`, `PrivilegeOnSequence`, and
-  `PrivilegeOnAllSequencesInSchema`. Several earlier types changed shape from
+- **Dependency: memefish v0.9.0.** `ast.IndexKey` has mutually exclusive
+  `Name` and `Expr` fields. Earlier releases added `ColumnDef.PlacementKey`,
+  `PrivilegeOnSequence`, and `PrivilegeOnAllSequencesInSchema`.
+  Several earlier types changed shape from
   v0.6.2/v0.7.0:
   `CreateSearchIndex.Name`/`TableName`, `PrivilegeOnTable.Names`,
   `SelectPrivilegeOnChangeStream.Names` are now `*ast.Path` / `[]*ast.Path` (was

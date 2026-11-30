@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go v0.123.0
 	github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054
 	github.com/apstndb/spanemuboost v0.4.10
-	github.com/cloudspannerecosystem/memefish v0.8.1
+	github.com/cloudspannerecosystem/memefish v0.9.0
 	github.com/moby/moby/api v1.56.0
 	github.com/testcontainers/testcontainers-go v0.44.0
 	google.golang.org/api v0.287.1

@@ -4,7 +4,7 @@ go 1.26.2
 
 require (
 	cloud.google.com/go/spanner v1.95.1
-	github.com/cloudspannerecosystem/memefish v0.8.1
+	github.com/cloudspannerecosystem/memefish v0.9.0
 	github.com/goccy/go-googlesql v0.4.0
 	github.com/goccy/go-yaml v1.19.2
 	google.golang.org/protobuf v1.36.12

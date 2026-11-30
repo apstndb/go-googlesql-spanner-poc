@@ -308,6 +308,9 @@ func (c *Catalog) applyCreateIndex(ddl *ast.CreateIndex) error {
 		NullFiltered: ddl.NullFiltered,
 	}
 	for _, key := range ddl.Keys {
+		if key.Expr != nil {
+			return fmt.Errorf("index %s: expression keys are unsupported: %s", name, key.Expr.SQL())
+		}
 		index.Keys = append(index.Keys, keyPartFromIndexKey(key))
 	}
 	if ddl.Storing != nil {
