@@ -444,6 +444,12 @@ func planReportQueryJSONSchema() map[string]interface{} {
 		"operator_edges":          arraySchemaAllowEmpty(map[string]interface{}{"$ref": "#/$defs/operator_edge"}),
 		"access_paths":            arraySchemaAllowEmpty(map[string]interface{}{"$ref": "#/$defs/access_path"}),
 		"variant":                 map[string]interface{}{"$ref": "#/$defs/variant"},
+		"seek_comparison": objectSchema([]interface{}{"source_target_id", "force_index", "requested_size"}, map[string]interface{}{
+			"source_target_id": targetIDSchema("Target ID of the registered SQL shape used for the comparison."),
+			"force_index":      stringSchema("Fixed FORCE_INDEX value in the compared SQL variants."),
+			"requested_size":   map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0, "maximum": 16, "description": "Requested SEEKABLE_KEY_SIZE, or null for the omitted-size baseline."},
+			"error_code":       stringSchema("gRPC status code when AnalyzeQuery fails with a status."),
+		}),
 		"plan":                    stringSchema("Rendered human-readable query plan."),
 		"error":                   stringSchema("Target acquisition error or skip message."),
 		"optimizer_not_pinned":    boolSchema("Whether this query's requested optimizer version is unpinned. Statistics-package pinning is reported separately in environment warnings."),

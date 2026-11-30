@@ -3037,6 +3037,42 @@
             "write"
           ]
         },
+        "seek_comparison": {
+          "additionalProperties": false,
+          "properties": {
+            "error_code": {
+              "description": "gRPC status code when AnalyzeQuery fails with a status.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "force_index": {
+              "description": "Fixed FORCE_INDEX value in the compared SQL variants.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "requested_size": {
+              "description": "Requested SEEKABLE_KEY_SIZE, or null for the omitted-size baseline.",
+              "maximum": 16,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source_target_id": {
+              "description": "Target ID of the registered SQL shape used for the comparison.",
+              "minLength": 1,
+              "pattern": "^(query|write)/[A-Za-z_][A-Za-z0-9_]*(/variant/[A-Za-z0-9_-]+)?(#inner)?$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source_target_id",
+            "force_index",
+            "requested_size"
+          ],
+          "type": "object"
+        },
         "sql": {
           "description": "Analyzed SQL text.",
           "minLength": 1,
