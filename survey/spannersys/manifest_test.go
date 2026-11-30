@@ -94,13 +94,19 @@ func TestExportManifest(t *testing.T) {
 			absentColumns = append(absentColumns, table.Name+"."+column.Name)
 		}
 	}
-	if len(document.Tables) != 53 || totalColumns != 632 {
-		t.Errorf("manifest surface = %d tables / %d columns, want 53 / 632", len(document.Tables), totalColumns)
+	if len(document.Tables) != 53 || totalColumns != 638 {
+		t.Errorf("manifest surface = %d tables / %d columns, want 53 / 638", len(document.Tables), totalColumns)
 	}
 	if projectedTables != 50 || projectedColumns != 539 {
 		t.Errorf("projected surface = %d tables / %d columns, want 50 / 539", projectedTables, projectedColumns)
 	}
 	wantAbsent := []string{
+		"TXN_STATS_TOP_MINUTE.LOCK_LATENCY_DISTRIBUTION",
+		"TXN_STATS_TOP_MINUTE.LOCK_LATENCY_DISTRIBUTION_JSON_STRING",
+		"TXN_STATS_TOP_10MINUTE.LOCK_LATENCY_DISTRIBUTION",
+		"TXN_STATS_TOP_10MINUTE.LOCK_LATENCY_DISTRIBUTION_JSON_STRING",
+		"TXN_STATS_TOP_HOUR.LOCK_LATENCY_DISTRIBUTION",
+		"TXN_STATS_TOP_HOUR.LOCK_LATENCY_DISTRIBUTION_JSON_STRING",
 		"TABLE_SIZES_STATS_PER_LOCALITY_GROUP_1HOUR.USED_BYTES",
 		"VECTOR_INDEX_STATS.START_TIME",
 		"VECTOR_INDEX_STATS.VECTOR_INDEX_NAME",
@@ -112,8 +118,8 @@ func TestExportManifest(t *testing.T) {
 	}
 	// The immutable August captures project 539 common columns. Newly known
 	// fields remain denied until replacement observations are selected.
-	if len(absentColumns) != 93 {
-		t.Errorf("absent column count = %d, want 93", len(absentColumns))
+	if len(absentColumns) != 99 {
+		t.Errorf("absent column count = %d, want 99", len(absentColumns))
 	}
 	for _, name := range wantAbsent {
 		if !slices.Contains(absentColumns, name) {

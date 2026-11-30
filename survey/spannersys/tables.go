@@ -323,6 +323,8 @@ type TxnStatsTop struct {
 	CommitLatencyDistributionJSONString *string                `spanner:"COMMIT_LATENCY_DISTRIBUTION_JSON_STRING"`
 	ParticipantsDistribution            []*LatencyDistribution `spanner:"PARTICIPANTS_DISTRIBUTION"`
 	ParticipantsDistributionJSONString  *string                `spanner:"PARTICIPANTS_DISTRIBUTION_JSON_STRING"`
+	LockLatencyDistribution             []*LatencyDistribution `spanner:"LOCK_LATENCY_DISTRIBUTION"`
+	LockLatencyDistributionJSONString   *string                `spanner:"LOCK_LATENCY_DISTRIBUTION_JSON_STRING"`
 }
 
 // TxnStatsTotal represents SPANNER_SYS.TXN_STATS_TOTAL_{MINUTE,10MINUTE,HOUR}.
