@@ -2,7 +2,8 @@
 
 `spanner-analyzer` analyzes SQL locally against a catalog derived from DDL. It
 returns result types or generated Go structs, and exposes parser/analyzer debug
-modes. The separate `mutation_count` mode estimates write-impact intervals.
+modes. The standalone `mutation_count` mode estimates write-impact intervals.
+The standalone `classify_sql` mode lists statements in a mixed SQL file.
 These modes do not execute database queries or mutations.
 
 Run all commands below from the repository root. For reusable Go APIs and
@@ -19,6 +20,7 @@ tasks live in the [development guide](../../DEVELOPMENT.md).
 - [Go result structs](#go-result-structs)
 - [BigQuery and EXTERNAL_QUERY](#bigquery-and-external_query)
 - [Modes and language features](#modes-and-language-features)
+- [Classify a mixed SQL file](#classify-a-mixed-sql-file)
 - [Mutation counts](#mutation-counts)
 - [Companion tools and fixtures](#companion-tools-and-fixtures)
 
@@ -496,6 +498,31 @@ are not available in the selected dialect. Use
 `--enable-maximum-development-language-features` to skip that blacklist and try
 raw development features, for example when validating a newly released Spanner
 feature before this project has updated its preset.
+
+## Classify a mixed SQL file
+
+Use the standalone `classify_sql` mode to list statements in a Spanner
+GoogleSQL file before passing its DDL and DML to their respective tools.
+
+```sh
+go run ./cmd/spanner-analyzer --mode classify_sql --sql-file mixed.sql \
+  --output json > statements.json
+jq -r '.statements[] | select(.kind == "ddl") | .sql + ";"' statements.json > schema.sql
+```
+
+The report lists statements in source order as `ddl`, `dml`, `query` (including
+standalone graph queries), or `other` (such as `CALL`). Each entry contains its
+1-based ordinal, line, and byte column, plus 0-based `start_byte` and exclusive
+`end_byte` offsets into the original UTF-8 file. Save the file without a
+byte-order mark. The `sql` field preserves the
+text within that span, including internal comments and string literals.
+Leading or trailing comments, surrounding whitespace, and statement
+terminators are outside the span.
+
+YAML is the default output. The mode performs syntax parsing locally.
+A syntax error anywhere in the file fails the command with a diagnostic.
+Extracted DDL still needs to be applied in dependency order with any external
+prerequisites available.
 
 ## Mutation counts
 
