@@ -105,14 +105,18 @@
 // MutationCountAnalyzer.AnalyzeMutationsJSON accepts a JSON array of Spanner
 // wire mutations, including queue Send/Ack, and AnalyzeDML handles ordinary
 // GoogleSQL writes. AnalyzeWriteShape reports configured writes without values.
-// AnalyzeTransaction accepts ordered DML and buffered mutations together. Its
-// whole-transaction observation refines only the total, while per-statement
-// and buffered-commit quota boundaries stay separate. Disjoint complete primary
-// keys on ordinary tables without FK/interleave relationships retain the sum
-// of component upper bounds. If both components are exact and the shared
-// tables have no secondary indexes, the sum is exact. Other disjoint cases
-// retain a zero lower bound. Related writes without a key proof keep an unknown
-// combined interval. UPDATE/DELETE cardinality remains caller-supplied.
+// AnalyzeTransaction accepts ordered DML and buffered mutations together.
+// A whole-transaction observation refines only the cumulative total, and
+// per-statement and buffered-commit quota boundaries stay separate. Provably
+// disjoint complete primary keys on isolated ordinary tables without foreign-key
+// or interleave relationships retain the sum of component upper bounds. Exact
+// component counts retain their exact sum when shared tables are unindexed, or
+// when shared tables use only DDL-declared global plain non-unique unfiltered
+// indexes without stored columns, index effects are exact, and no shared table
+// repeats a DML primary key. Other proven disjoint cases retain a zero lower
+// bound with the summed upper bound. Related writes without a complete
+// disjoint-key proof retain an unknown combined interval. Caller facts still
+// supply `UPDATE` and `DELETE` row counts.
 // INSERT OR IGNORE retains affected-row uncertainty; INSERT SELECT accepts
 // cardinality facts without executing or semantically analyzing its source.
 // Zero affected-row facts can narrow successful DML to zero, including queues;

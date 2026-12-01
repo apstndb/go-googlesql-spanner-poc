@@ -22,7 +22,10 @@ type MutationCountTransaction struct {
 // Provably disjoint complete primary keys on ordinary tables without FK or
 // interleave relationships retain the sum of component upper bounds. An exact
 // sum is retained when both component counts are exact and the shared tables
-// have no secondary indexes. Other disjoint cases retain a zero lower bound.
+// have no secondary indexes or meet the ordinary non-unique index rule.
+// That rule requires DDL-declared global indexes without filtering or stored
+// columns, exact index effects, and no repeated DML keys on shared tables.
+// Other disjoint cases retain a zero lower bound.
 // Related writes without a key proof keep an unknown combined interval. A
 // matching whole-transaction observation can refine the total,
 // never its individual parts. UPDATE/DELETE cardinality remains caller-supplied.
@@ -80,21 +83,17 @@ func analyzeMixedMutationCount(s *mutationCountSchemaModel, dml, buffered []muta
 		Reasons:        append(statements.Reasons, commit.Reasons...),
 	}
 	// A complete key proof on isolated ordinary tables permits a combined
-	// upper. An exact sum also requires that the shared tables have only
-	// base-row effects. Secondary-index maintenance across stages has not
-	// been calibrated for exact additivity.
+	// upper. An exact sum requires exact components and independent index
+	// effects for the calibrated ordinary non-unique index shapes.
 	// See knowledge/research/write-analysis/mixed-transactions-and-evidence-20261112.md.
 	related := mutationRelatedTables(s, dml)
 	for _, op := range buffered {
 		if !related[strings.ToLower(op.Table)] {
 			continue
 		}
-		if mutationStageKeysDisjoint(s, dml, buffered, related) {
-			sharedIndex := slices.ContainsFunc(buffered, func(op mutationCountOperation) bool {
-				name := strings.ToLower(op.Table)
-				return related[name] && len(s.Indexes[name]) > 0
-			})
-			if a.Count.exact() && !sharedIndex {
+		disjoint, repeatedDML := mutationStageKeysDisjoint(s, dml, buffered, related)
+		if disjoint {
+			if a.Count.exact() && mutationMixedIndexEffectsAdditive(s, buffered, related, a.Results, repeatedDML) {
 				a.Reasons = append(a.Reasons, "mixed_stage_disjoint_primary_keys_exact_sum")
 			} else {
 				a.Count.Lower = 0
@@ -124,6 +123,41 @@ func analyzeMixedMutationCount(s *mutationCountSchemaModel, dml, buffered []muta
 	slices.Sort(a.Reasons)
 	a.Reasons = slices.Compact(a.Reasons)
 	return a, nil
+}
+
+func mutationMixedIndexEffectsAdditive(s *mutationCountSchemaModel, buffered []mutationCountOperation, related map[string]bool, estimates []MutationCountEstimate, repeatedDML bool) bool {
+	sharedIndexed := make(map[string]bool)
+	for _, op := range buffered {
+		table := strings.ToLower(op.Table)
+		indexes := s.Indexes[table]
+		if !related[table] || len(indexes) == 0 || sharedIndexed[table] {
+			continue
+		}
+		if repeatedDML {
+			return false
+		}
+		for _, index := range indexes {
+			unique, known := s.DeclaredIndexUnique[index.Name]
+			// A snapshot boolean can default to false when omitted in JSON.
+			// The calibrated rule needs explicit DDL provenance.
+			if index.Origin != "ddl" || !known || unique || index.Managed ||
+				index.NullFiltered || index.PredicateUnknown || len(index.Stored) != 0 {
+				return false
+			}
+		}
+		sharedIndexed[table] = true
+	}
+	if len(sharedIndexed) == 0 {
+		return true
+	}
+	for _, estimate := range estimates {
+		if sharedIndexed[strings.ToLower(estimate.Table)] && slices.ContainsFunc(estimate.IndexEffects, func(effect MutationCountIndexEffect) bool {
+			return !effect.Count.exact()
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func mutationRelatedTables(s *mutationCountSchemaModel, dml []mutationCountOperation) map[string]bool {
