@@ -102,9 +102,9 @@ Retaining an exact mixed-transaction sum requires exact component counts and
 provably disjoint complete primary keys on isolated ordinary tables.
 If any shared table has secondary indexes, the exact-sum rule requires every
 such index to be a DDL-declared global non-unique regular index without
-filtering or stored columns and with exact per-stage effects. No shared table
-may repeat a DML primary key. Ambiguous index DDL histories also fall outside
-this rule.
+filtering or stored columns and with exact per-stage effects. In that case,
+no shared table may repeat a DML primary key, including unindexed shared
+tables. Ambiguous index DDL histories also fall outside the indexed rule.
 Index snapshots and other index categories with proven disjoint base keys keep
 a zero lower bound alongside the summed upper bound. Related writes that fail
 the disjoint-key proof, including same-key writes across stages, keep an
