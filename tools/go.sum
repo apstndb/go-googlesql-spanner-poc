@@ -42,8 +42,8 @@ github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054 h1:qmZnzMCJ4K
 github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054/go.mod h1:cLrG2DsQkdvmcsaI+AOrO18MvD/fV+gINjYneptn9oM=
 github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261112055308-0c08dadcc78d h1:DCk3CllLG0670I1+2zjDDGT7HD9Wznshk3CBuCZcUqc=
 github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261112055308-0c08dadcc78d/go.mod h1:Vl1j7FQMjC5Hwf6voq7/KXSNCqRoMUA3A/iuYs95gdA=
-github.com/apstndb/spanemuboost v0.4.11 h1:b0oD5FHie/eyOKtl9hQWc1+GdC7KfdpV0rsyPMrMLog=
-github.com/apstndb/spanemuboost v0.4.11/go.mod h1:urUe85EvqomWV4vCj2pALluNhIksbu9RAQZufgq1b8E=
+github.com/apstndb/spanemuboost v0.4.12 h1:oGd3jn1uus390E44SZXqm4cQK3838Kc+7MHgAgX5HX0=
+github.com/apstndb/spanemuboost v0.4.12/go.mod h1:urUe85EvqomWV4vCj2pALluNhIksbu9RAQZufgq1b8E=
 github.com/apstndb/spannerplan v0.3.3 h1:ej0V2dfyKnDeahSXC1yMhHbXRwwzG8v4R78V1EfEzDw=
 github.com/apstndb/spannerplan v0.3.3/go.mod h1:zVUS187Z4DGaJekIBt2E1JYb9UMKQ7s5ZZo3HOr522E=
 github.com/cenkalti/backoff/v4 v4.3.0 h1:MyRJ/UdXutAwSAT+s3wNd7MfTIcy71VQueUuFK343L8=
