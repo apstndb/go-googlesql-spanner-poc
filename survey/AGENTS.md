@@ -230,9 +230,14 @@ observation is deliberately retained.
   `ToDDLStatements` never silently drops a grant or dequalifies an object.
   Consult `UNSUPPORTED_DDL.md` before adding a new family.
 
-- **No `CREATE PROCEDURE` in Spanner.** Stored procedures don't exist;
-  `INFORMATION_SCHEMA.ROUTINES` only stores SQL UDFs and remote UDFs, both modeled as
-  `ast.CreateFunction`.
+- **Routine reconstruction.** Spanner has no user-defined `CREATE PROCEDURE`.
+  `toFunctionsDDL` considers user-schema `FUNCTION` rows when reconstructing
+  SQL and remote UDFs.
+  Managed GoogleSQL also lists generated change-stream `READ_<stream>` and
+  queue `RECEIVE_<queue>` and `RENEWLEASE_<queue>` routines as
+  `TABLE FUNCTION`. These functions belong to their owning objects. The exporter
+  rejects queue DDL until it can reconstruct it. See the
+  [managed catalog observation](../knowledge/research/runtime-verification/managed-spanner-queues-20260918.md).
 
 - **Target evidence.** Redacted retained observations live under
   `infoschem/evidence/`: managed captures are timestamp-primary, while Omni and

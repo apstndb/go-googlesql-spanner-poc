@@ -77,7 +77,7 @@ managed-primary surface.
 
 ## Runtime investigations
 
-Canonical Emulator and Spanner Omni verification findings live in
+Canonical managed Spanner, Spanner Omni, and Emulator verification findings live in
 [Runtime verification](../research/runtime-verification/index.md). Notes bind
 claims to exact runtime identities, cases and retained results. Existing
 producer captures stay under `survey/`; compact observations and probe source
