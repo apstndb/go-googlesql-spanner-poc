@@ -923,6 +923,18 @@ the owning scan's bindings, so a foreign join variable or a string literal is
 not guessed to be a local column. Empty column evidence does not prove that a
 predicate has no columns when a binding is unavailable.
 
+Full and summary JSON and YAML reports include an optional
+`unresolved_references` field on each scan condition. This lexically sorted,
+deduplicated list records typed backend `Reference` symbols that lack a
+recognized column binding on the owning scan. Parameters and literals never
+appear in this list. The report preserves each symbol without inferring its
+producer.
+
+In a batched Apply plan, a seek condition can report `Shard` in `columns` and
+`"$batched_Code"` in `unresolved_references` while the scan-local `Code`
+column appears in the residual condition. CEL inputs and the shared
+`AccessPath` contract remain unchanged.
+
 `seek_columns`, `residual_columns`, and each condition's `columns` are
 duplicate-free sets serialized in lexicographic order. `key_columns` preserves
 the catalog's declared key order. For a key `(Shard, CreatedAt)`, seek evidence
@@ -987,11 +999,18 @@ ANN root/leaf components retain their backend scan kinds; logical ANN coalescing
 and search/vector catalog enrichment remain follow-up work. A centroid scan's
 full-scan flag must not be interpreted as a full scan of application base rows.
 
-`--annotate seekability` enriches the rendered metadata with `k/N` on a private
-plan copy, where `N` is the schema-derived effective key width. It does not
-change CEL inputs, raw metadata or digests. Zero, unknown key widths and k
-greater than the effective key width retain their raw values. Absent metadata
-stays absent.
+`--annotate seekability` formats positive range-key metadata as `k/N` on a
+private copy of the plan. `k` is the backend's reported seekable width and `N`
+is the schema-derived effective key width, including implicit primary-key
+columns on regular secondary indexes. `k/N` compares widths and does not
+guarantee a constrained key prefix. Even `k == N` can appear in a skip scan
+that leaves a leading key column unconstrained. Check `seek_columns` and each
+condition's columns to confirm which scan-local columns participate.
+
+Raw plan metadata, CEL inputs, and digests keep their original values. Zero
+values, unknown effective key widths, and `k` values greater than `N` keep
+their raw metadata strings, and absent metadata stays absent.
+
 The annotation uses the pinned stock renderer and needs no external workspace
 replacement.
 

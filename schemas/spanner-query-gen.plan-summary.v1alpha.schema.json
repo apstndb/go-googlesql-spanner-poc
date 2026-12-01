@@ -139,6 +139,15 @@
                 "description": "Immediate condition child PlanNode index.",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
               }
             },
             "required": [
@@ -190,6 +199,15 @@
                 "description": "Immediate condition child PlanNode index.",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
               }
             },
             "required": [
@@ -232,6 +250,15 @@
                 "description": "Immediate condition child PlanNode index.",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
               }
             },
             "required": [
@@ -278,6 +305,15 @@
                 "description": "Immediate condition child PlanNode index.",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
               }
             },
             "required": [

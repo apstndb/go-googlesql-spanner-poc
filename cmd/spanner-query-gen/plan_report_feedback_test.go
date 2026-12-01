@@ -193,6 +193,83 @@ func TestSeekabilityRenderingLeavesOriginalPlanUntouched(t *testing.T) {
 	}
 }
 
+func TestPlanReportPreservesUnresolvedConditionReferences(t *testing.T) {
+	scalar := func(index int32, kind, description string, children ...int32) *spannerpb.PlanNode {
+		n := &spannerpb.PlanNode{
+			Index: index, Kind: spannerpb.PlanNode_SCALAR, DisplayName: kind,
+			ShortRepresentation: &spannerpb.PlanNode_ShortRepresentation{Description: description},
+		}
+		for _, child := range children {
+			n.ChildLinks = append(n.ChildLinks, &spannerpb.PlanNode_ChildLink{ChildIndex: child})
+		}
+		return n
+	}
+	plan := &spannerpb.QueryPlan{PlanNodes: []*spannerpb.PlanNode{
+		{Index: 0, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Filter Scan",
+			Metadata:   mustStructPB(t, map[string]interface{}{"seekable_key_size": "2"}),
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 1}, {ChildIndex: 4, Type: "Residual Condition"}}},
+		{Index: 1, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Scan",
+			Metadata: mustStructPB(t, map[string]interface{}{"scan_type": "TableScan", "scan_target": "Items"}),
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{
+				{ChildIndex: 2, Variable: "Shard"}, {ChildIndex: 3, Variable: "Code_1"}, {ChildIndex: 5, Type: "Seek Condition"},
+			}},
+		scalar(2, "Reference", "Shard"),
+		scalar(3, "Reference", "Code"),
+		scalar(4, "Function", "($Code_1 = $batched_Code')", 6, 7),
+		scalar(5, "Function", "($Shard = @shard) AND ($batched_Code' != '$literal')", 8, 9, 7, 10, 11),
+		scalar(6, "Reference", "$Code_1"),
+		scalar(7, "Reference", "$batched_Code'"),
+		scalar(8, "Reference", "$Shard"),
+		scalar(9, "Parameter", "@shard"),
+		scalar(10, "Constant", "'$literal'"),
+		scalar(11, "Reference", "$batched_Code'"),
+	}}
+	before := proto.Clone(plan)
+	paths := planReportAccessPaths(plan, []plancontract.ScanTarget{{
+		Name: "Items", Kind: "table", KeyColumns: []string{"Shard", "ItemId"},
+	}})
+	path := paths[0]
+	if !slices.Equal(path.SeekColumns, []string{"Shard"}) || !slices.Equal(path.ResidualColumns, []string{"Code"}) ||
+		!slices.Equal(path.SeekConditions[0].UnresolvedReferences, []string{"$batched_Code'"}) ||
+		!slices.Equal(path.ResidualConditions[0].UnresolvedReferences, []string{"$batched_Code'"}) {
+		t.Fatalf("access path = %+v", path)
+	}
+	report := planReport{Queries: []planReportQuery{{Name: "BatchVariable", Status: "ok", AccessPaths: paths}}}
+	for _, payload := range []interface{}{report, summarizePlanReport(report)} {
+		for _, encode := range []func(interface{}) ([]byte, error){json.Marshal, yaml.Marshal} {
+			data, err := encode(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded struct {
+				Queries []struct {
+					AccessPaths []planReportAccessPath `yaml:"access_paths"`
+				} `yaml:"queries"`
+			}
+			if err := yaml.Unmarshal(data, &decoded); err != nil {
+				t.Fatalf("decode report: %v\n%s", err, data)
+			}
+			got := decoded.Queries[0].AccessPaths[0]
+			if !slices.Equal(got.SeekConditions[0].UnresolvedReferences, path.SeekConditions[0].UnresolvedReferences) ||
+				!slices.Equal(got.ResidualConditions[0].Columns, []string{"Code"}) ||
+				got.TimestampConditions == nil || got.SearchConditions == nil {
+				t.Fatalf("encoded report lost condition evidence: %s", data)
+			}
+		}
+	}
+	contract, err := json.Marshal(planContractReport(report))
+	if err != nil || strings.Contains(string(contract), "unresolved_references") ||
+		!strings.Contains(string(contract), "seek_conditions") {
+		t.Fatalf("contract projection = %s, error = %v", contract, err)
+	}
+	rendered, err := renderPlanReportTree(plan, paths, planReportOptions{
+		AnnotateSeekability: true, Format: reference.FormatCurrent, RenderMode: reference.RenderModePlan,
+	})
+	if err != nil || !strings.Contains(rendered, "2/2") || !proto.Equal(plan, before) {
+		t.Fatalf("width display = %q, error = %v, raw plan unchanged = %t", rendered, err, proto.Equal(plan, before))
+	}
+}
+
 func TestPlanReportRejectsUnsupportedProtoParameters(t *testing.T) {
 	_, err := planReportParamValue(&spanalyzer.TypeSpec{Code: spannerpb.TypeCode_PROTO, ProtoTypeFQN: "example.Message"})
 	if err == nil {
