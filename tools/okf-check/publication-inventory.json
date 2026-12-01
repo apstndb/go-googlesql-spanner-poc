@@ -223,6 +223,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/fk-enforcement-20261113",
+      "path": "knowledge/research/runtime-verification/fk-enforcement-20261113.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/fk-full-name-analysis-20261113",
       "path": "knowledge/research/runtime-verification/fk-full-name-analysis-20261113.md",
       "parent_entry_id": "research/runtime-verification/index",
@@ -513,6 +519,12 @@
     {
       "entry_id": "research/runtime-verification/seek-type-function-atlas-20261202",
       "path": "knowledge/research/runtime-verification/seek-type-function-atlas-20261202.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
+      "entry_id": "research/runtime-verification/spanemuboost-alpha-downstream-20261007",
+      "path": "knowledge/research/runtime-verification/spanemuboost-alpha-downstream-20261007.md",
       "parent_entry_id": "research/runtime-verification/index",
       "document_kind": "concept"
     },
