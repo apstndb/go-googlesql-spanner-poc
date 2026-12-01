@@ -132,7 +132,7 @@ func TestMutationCountDisjointTransactionCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Effective.Lower != 0 || report.Effective.Upper == nil || *report.Effective.Upper != 5 || report.OldRows == nil || report.Bounds.BufferedCommit.Count.Upper == nil || *report.Bounds.BufferedCommit.Count.Upper != 2 {
+	if report.Effective.Lower != 5 || report.Effective.Upper == nil || *report.Effective.Upper != 5 || report.OldRows == nil || report.Bounds.BufferedCommit.Count.Upper == nil || *report.Bounds.BufferedCommit.Count.Upper != 2 {
 		t.Fatal(report)
 	}
 }

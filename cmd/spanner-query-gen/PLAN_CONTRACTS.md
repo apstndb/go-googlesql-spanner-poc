@@ -937,6 +937,13 @@ range bounds, scan direction, or their runtime selectivity.
 positive integer or null. In particular, zero never means "no seek": an equality
 prefix with a later key left residual can also report zero. Use typed condition
 signals and column evidence to prove that the required predicates participate.
+The reported size can differ from the number of proven scan-local columns.
+For example, both batched and unbatched Apply plans on the key
+`(Shard, Owner, Id)` reported size `3` with `[Owner, Shard]` in
+`seek_columns`. The inner `$Owner_1` reference supplied `Owner`. A separate
+comparison with `$batched_Owner` in the batched plan used the outer input
+and supplied no additional scan-local column. Inspect the condition
+expression and its bindings when a column appears to be missing.
 A `Split Range` remains under its distribution operator in the rendered
 plan and appears as a typed `operator_edges` entry in a full JSON or YAML
 report. It can coexist with `full_scan: true` on a child scan.

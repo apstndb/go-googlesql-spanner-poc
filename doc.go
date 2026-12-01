@@ -109,9 +109,10 @@
 // whole-transaction observation refines only the total, while per-statement
 // and buffered-commit quota boundaries stay separate. Disjoint complete primary
 // keys on ordinary tables without FK/interleave relationships retain the sum
-// of component upper bounds, with a zero combined lower bound. Other related
-// writes retain unknown combined bounds. This does not assume exact additivity
-// or infer UPDATE/DELETE cardinality from a predicate.
+// of component upper bounds. If both components are exact and the shared
+// tables have no secondary indexes, the sum is exact. Other disjoint cases
+// retain a zero lower bound. Related writes without a key proof keep an unknown
+// combined interval. UPDATE/DELETE cardinality remains caller-supplied.
 // INSERT OR IGNORE retains affected-row uncertainty; INSERT SELECT accepts
 // cardinality facts without executing or semantically analyzing its source.
 // Zero affected-row facts can narrow successful DML to zero, including queues;

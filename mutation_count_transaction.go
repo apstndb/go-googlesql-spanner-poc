@@ -20,9 +20,11 @@ type MutationCountTransaction struct {
 // Each DML statement and the buffered commit retain separate quota boundaries;
 // the cumulative total is not compared to a single 80,000-mutation limit.
 // Provably disjoint complete primary keys on ordinary tables without FK or
-// interleave relationships retain the sum of component upper bounds, with a
-// zero combined lower bound. Other related writes keep an unknown combined
-// interval. A matching whole-transaction observation can refine the total,
+// interleave relationships retain the sum of component upper bounds. An exact
+// sum is retained when both component counts are exact and the shared tables
+// have no secondary indexes. Other disjoint cases retain a zero lower bound.
+// Related writes without a key proof keep an unknown combined interval. A
+// matching whole-transaction observation can refine the total,
 // never its individual parts. UPDATE/DELETE cardinality remains caller-supplied.
 func (a *MutationCountAnalyzer) AnalyzeTransaction(input MutationCountTransaction, options MutationCountOptions) (MutationCountReport, error) {
 	ops, err := a.dmlOperations(input.Statements)
@@ -77,9 +79,10 @@ func analyzeMixedMutationCount(s *mutationCountSchemaModel, dml, buffered []muta
 		BufferedCommit: &MutationCountBufferedCommit{Count: commit.Count, Verdict: commit.LimitVerdict},
 		Reasons:        append(statements.Reasons, commit.Reasons...),
 	}
-	// Execution order alone is not an additivity guarantee. Only a complete
-	// key proof on isolated ordinary tables permits a finite combined upper;
-	// it does not establish an exact total or cross-stage index coalescing.
+	// A complete key proof on isolated ordinary tables permits a combined
+	// upper. An exact sum also requires that the shared tables have only
+	// base-row effects. Secondary-index maintenance across stages has not
+	// been calibrated for exact additivity.
 	// See knowledge/research/write-analysis/mixed-transactions-and-evidence-20261112.md.
 	related := mutationRelatedTables(s, dml)
 	for _, op := range buffered {
@@ -87,8 +90,16 @@ func analyzeMixedMutationCount(s *mutationCountSchemaModel, dml, buffered []muta
 			continue
 		}
 		if mutationStageKeysDisjoint(s, dml, buffered, related) {
-			a.Count.Lower = 0
-			a.Reasons = append(a.Reasons, "mixed_stage_disjoint_primary_keys_upper_bound")
+			sharedIndex := slices.ContainsFunc(buffered, func(op mutationCountOperation) bool {
+				name := strings.ToLower(op.Table)
+				return related[name] && len(s.Indexes[name]) > 0
+			})
+			if a.Count.exact() && !sharedIndex {
+				a.Reasons = append(a.Reasons, "mixed_stage_disjoint_primary_keys_exact_sum")
+			} else {
+				a.Count.Lower = 0
+				a.Reasons = append(a.Reasons, "mixed_stage_disjoint_primary_keys_upper_bound")
+			}
 		} else {
 			a.Count = mutationUncertain(0, nil)
 			a.BufferedCommit.Count = mutationUncertain(0, nil)
