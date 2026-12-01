@@ -45,8 +45,9 @@ func mutationDMLPredicateKey(where *ast.Where) map[string]interface{} {
 
 // mutationStageKeysDisjoint proves nonoverlap of the base-row keys across
 // stages. FK/interleave effects, queues, and schema history remain
-// outside this proof, even when the explicitly written row keys differ.
-func mutationStageKeysDisjoint(s *mutationCountSchemaModel, dml, buffered []mutationCountOperation, related map[string]bool) bool {
+// outside this proof, even when the explicitly written row keys differ. The
+// second result marks repeated DML keys on tables shared by the two stages.
+func mutationStageKeysDisjoint(s *mutationCountSchemaModel, dml, buffered []mutationCountOperation, related map[string]bool) (disjoint, repeatedDML bool) {
 	isolated := map[string]bool{}
 	for name, table := range s.Tables {
 		isolated[name] = !table.Queue && table.Parent == "" && len(table.Unknown) == 0
@@ -65,7 +66,7 @@ func mutationStageKeysDisjoint(s *mutationCountSchemaModel, dml, buffered []muta
 		name := strings.ToLower(op.Table)
 		if related[name] {
 			if !isolated[name] {
-				return false
+				return false, false
 			}
 			keys[name] = map[string]bool{}
 		}
@@ -74,8 +75,9 @@ func mutationStageKeysDisjoint(s *mutationCountSchemaModel, dml, buffered []muta
 		if tableKeys, needed := keys[strings.ToLower(op.Table)]; needed {
 			key, ok := mutationStagePrimaryKey(s, op)
 			if !ok {
-				return false
+				return false, false
 			}
+			repeatedDML = repeatedDML || tableKeys[key]
 			tableKeys[key] = true
 		}
 	}
@@ -83,11 +85,11 @@ func mutationStageKeysDisjoint(s *mutationCountSchemaModel, dml, buffered []muta
 		if tableKeys, needed := keys[strings.ToLower(op.Table)]; needed {
 			key, ok := mutationStagePrimaryKey(s, op)
 			if !ok || len(tableKeys) == 0 || tableKeys[key] {
-				return false
+				return false, false
 			}
 		}
 	}
-	return true
+	return true, repeatedDML
 }
 
 func mutationStagePrimaryKey(s *mutationCountSchemaModel, op mutationCountOperation) (string, bool) {

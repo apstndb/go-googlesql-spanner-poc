@@ -15,11 +15,13 @@ import (
 // The ordinary row-type catalog intentionally omits some write-accounting
 // facts. This supplemental model reuses its tables/types and retains those facts.
 type mutationCountSchemaModel struct {
-	Tables       map[string]*mutationCountTableModel
-	Indexes      map[string][]MutationCountIndex
-	ForeignKeys  []mutationCountForeignKey
-	SourceSHA256 string
-	IndexSource  string
+	Tables  map[string]*mutationCountTableModel
+	Indexes map[string][]MutationCountIndex
+	// DeclaredIndexUnique records known uniqueness by fully qualified DDL index name.
+	DeclaredIndexUnique map[string]bool
+	ForeignKeys         []mutationCountForeignKey
+	SourceSHA256        string
+	IndexSource         string
 }
 type mutationCountTableModel struct {
 	Queue       bool
@@ -82,7 +84,11 @@ func newMutationCountSchema(ddl string) (*mutationCountSchemaModel, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &mutationCountSchemaModel{Tables: map[string]*mutationCountTableModel{}, Indexes: map[string][]MutationCountIndex{}, SourceSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(ddl))), IndexSource: "ddl_declared_only"}
+	s := &mutationCountSchemaModel{
+		Tables: map[string]*mutationCountTableModel{}, Indexes: map[string][]MutationCountIndex{},
+		DeclaredIndexUnique: map[string]bool{},
+		SourceSHA256:        fmt.Sprintf("%x", sha256.Sum256([]byte(ddl))), IndexSource: "ddl_declared_only",
+	}
 	for _, n := range ddls {
 		switch n := n.(type) {
 		case *ast.CreateTable:
@@ -159,9 +165,25 @@ func newMutationCountSchema(ddl string) (*mutationCountSchemaModel, error) {
 		}
 		s.Indexes[strings.ToLower(i.Table)] = append(s.Indexes[strings.ToLower(i.Table)], i)
 	}
+	// Keep the declaration that actually took effect. Catalog ignores
+	// duplicate IF NOT EXISTS statements, and cannot resolve differently
+	// cased names consistently across index DDL. Ambiguous entries stay
+	// ineligible for the exact-sum rule until their catalog entry is dropped.
+	declarations := make(map[string]*ast.CreateIndex)
 	for _, n := range ddls {
 		switch n := n.(type) {
 		case *ast.CreateIndex:
+			name := mutationPathName(n.Name)
+			if _, exists := declarations[name]; exists {
+				continue
+			}
+			declarations[name] = n
+			for prior := range declarations {
+				if prior != name && strings.EqualFold(prior, name) {
+					declarations[prior] = nil
+					declarations[name] = nil
+				}
+			}
 			if n.Where != nil {
 				key := strings.ToLower(mutationPathName(n.TableName))
 				for i := range s.Indexes[key] {
@@ -175,6 +197,14 @@ func newMutationCountSchema(ddl string) (*mutationCountSchemaModel, error) {
 					t.Unknown = append(t.Unknown, "interleaved_index_delete_policy")
 				}
 			}
+		case *ast.DropIndex:
+			name := mutationPathName(n.Name)
+			delete(declarations, name)
+			for prior := range declarations {
+				if strings.EqualFold(prior, name) {
+					declarations[prior] = nil
+				}
+			}
 		case *ast.CreateSearchIndex:
 			if t := s.Tables[strings.ToLower(mutationPathName(n.TableName))]; t != nil {
 				t.Unknown = append(t.Unknown, "search_index_accounting")
@@ -183,6 +213,11 @@ func newMutationCountSchema(ddl string) (*mutationCountSchemaModel, error) {
 			if t := s.Tables[strings.ToLower(n.TableName.Name)]; t != nil {
 				t.Unknown = append(t.Unknown, "vector_index_accounting")
 			}
+		}
+	}
+	for name, declaration := range declarations {
+		if declaration != nil {
+			s.DeclaredIndexUnique[name] = declaration.Unique
 		}
 	}
 	for k := range s.Indexes {

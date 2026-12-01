@@ -85,6 +85,7 @@ observation date.
 | 2026-11-27 UTC, GoogleSQL and PostgreSQL | Change / first coverage | GoogleSQL node and path JSON casts succeeded on the October query shapes. An array-partitioned search index matched base controls. Both dialects accepted 10,000 separate parameters and a single array carrying 10,001 values. | [November 27 results](../managed-revalidation-20261127.md), [case-level outcomes](../evidence/managed-recheck-20261127/fixture-results.json) |
 | 2026-11-29 04:30–04:31 UTC, GoogleSQL | Recheck | All 707 profiles reproduce the Omni prefix counts, including exhausted scans, early LIMIT and discrete-key controls. | [Composite index seek counts](../seek-count-prefix-units-20261129.md) |
 | 2026-11-29 UTC, GoogleSQL (November 29 and 30 JST) | Follow-up | Both 32-profile ten-row suites matched Omni. The second suite isolated LastName upper bounds and separate seek intervals. | [Model and review controls](../seek-count-prefix-units-20261129.md#model-checks-on-a-separate-ten-row-fixture) |
+| 2026-12-01 JST, GoogleSQL | Follow-up | Matched Omni across all 42 phase pairs for 14 mixed DML and buffered Mutation cases, including ordinary non-unique indexes. | [Indexed CommitStats](../mixed-disjoint-key-bounds-20261112.md#managed-and-omni-calibration-december-1) |
 
 ## Publication and source context
 
