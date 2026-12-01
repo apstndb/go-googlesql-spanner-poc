@@ -440,7 +440,7 @@ Current `plan-report --help` output:
 ```text
 Usage of spanner-query-gen plan-report:
   -annotate string
-        rendered-plan annotation: seekability
+        rendered annotation: seekability (k/N compares backend width with schema key width; prefix coverage is separate)
   -backend string
         runtime backend: omni (default "omni")
   -backend-image-digest string
@@ -667,13 +667,16 @@ queries. It acquires all optional SQL variants, DML queries configured with
 DML collection is PLAN-only and explicitly rolls back. `row_count` needs no
 result struct; other result modes retain their row-struct requirement.
 
-Reports and CEL expose scan-local `access_paths`, including seek/residual
-expressions, proven column references and catalog key facts. Add
-`--annotate seekability` to render positive range-key metadata as `k/N` using the
-effective key width, including implicit primary-key columns on regular secondary
-indexes. The annotation leaves raw plans and contract inputs intact. See
-[Plan Contracts](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) for
-scoped checks, variant IDs and the partial-report boundary.
+Reports and CEL expose scan-local `access_paths` with seek and residual
+expressions, proven local column references, and catalog key facts. Full and
+summary JSON and YAML reports also list each condition's
+`unresolved_references`. Pass `--annotate seekability` to format positive
+range-key metadata as `k/N` against the effective key width, including
+implicit primary-key columns on regular secondary indexes. This `k/N`
+annotation compares widths and does not prove prefix coverage, so a full-width
+value such as `2/2` can appear when only one scan-local key column is proven.
+See [Plan Contracts](PLAN_CONTRACTS.md#logical-access-paths-and-predicates)
+for scoped checks, variant IDs, and the partial-report boundary.
 
 `plan-report` uses the same Omni plan source for review artifacts. It also
 attaches to `SPANEMUBOOST_ENDPOINT_FILE` or `SPANEMUBOOST_OMNI_URI` when set:

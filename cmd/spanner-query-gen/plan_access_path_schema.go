@@ -24,9 +24,10 @@ func planAccessPathJSONSchema() map[string]interface{} {
 	properties["key_columns"] = stringListSchema("Catalog key columns in declared key order; empty when schema facts are unavailable.")
 	properties["stored_columns"] = stringListSchema("Catalog stored columns; empty when schema facts are unavailable.")
 	condition := objectSchema([]interface{}{"index", "expression", "columns"}, map[string]interface{}{
-		"index":      nonNegativeIntegerSchema("Immediate condition child PlanNode index."),
-		"expression": planAccessPathEvidenceStringSchema("Verbatim backend short description; empty when unavailable."),
-		"columns":    stringListSchema("Sorted, duplicate-free set of column references proven by this scan's Reference bindings."),
+		"index":                 nonNegativeIntegerSchema("Immediate condition child PlanNode index."),
+		"expression":            planAccessPathEvidenceStringSchema("Verbatim backend short description; empty when unavailable."),
+		"columns":               stringListSchema("Sorted, duplicate-free set of column references proven by this scan's Reference bindings."),
+		"unresolved_references": stringListSchema("Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved."),
 	})
 	for _, field := range []string{"seek_conditions", "residual_conditions", "timestamp_conditions", "search_conditions"} {
 		properties[field] = arraySchemaAllowEmpty(condition)
