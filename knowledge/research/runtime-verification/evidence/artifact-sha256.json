@@ -2796,6 +2796,8 @@
     "managed-recheck-20261127/seek-prefix-no-deletes-omni.json": "c932294259dbb5d40b67161296b8408796ac16f06caf7c44539efaeb7b83260a",
     "managed-recheck-20261127/seek-prefix-omni.json": "a7419834e5836370ff085c9eb01619c83a76c6b6a3290bb807df3c4c92f30eb1",
     "managed-recheck-20261127/seek-size-managed-matrix.json": "49a0ad303e90e6508f6232d91ca9f848584afab3de2aa84a521793d601c4fa6a",
-    "seek-disjoint-intervals-20261201/observations.csv": "ddbcb7a167c7732f53ef343d8643d81bfb641a2efbba1b25eebfe32f06e4310b"
+    "seek-disjoint-intervals-20261201/observations.csv": "ddbcb7a167c7732f53ef343d8643d81bfb641a2efbba1b25eebfe32f06e4310b",
+    "fk-enforcement-20261113/summary.json": "81ee1856e891b082a5b6fa405c910f3998a40fb5f07d57923bb6ea7631a000d5",
+    "spanemuboost-alpha-downstream-20261007/summary.json": "1a1e6564e8a62da6f7c12421a4c2973ea6aad07ce2cc2833a416550656f0d85f"
   }
 }
