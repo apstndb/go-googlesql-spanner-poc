@@ -99,11 +99,12 @@ still leaves the DML and total upper bounds unknown.
 The November 12 section below records the model behavior at the time of that
 probe. For that runnable example, the current analyzer reports `[5,5]`.
 Retaining an exact mixed-transaction sum requires exact component counts and
-provably disjoint complete primary keys on isolated ordinary tables. Shared
-tables qualify when they have no secondary indexes, or when every index on a
-shared table is a DDL-declared global plain non-unique unfiltered index with
-no stored columns, exact per-stage index effects, and no repeated DML primary
-key on that table. Ambiguous index DDL histories also fall outside this rule.
+provably disjoint complete primary keys on isolated ordinary tables.
+If any shared table has secondary indexes, the exact-sum rule requires every
+such index to be a DDL-declared global non-unique regular index without
+filtering or stored columns and with exact per-stage effects. No shared table
+may repeat a DML primary key. Ambiguous index DDL histories also fall outside
+this rule.
 Index snapshots and other index categories with proven disjoint base keys keep
 a zero lower bound alongside the summed upper bound. Related writes that fail
 the disjoint-key proof, including same-key writes across stages, keep an
