@@ -140,8 +140,54 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
               "unresolved_references": {
-                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
                 "items": {
                   "minLength": 1,
                   "type": "string"
@@ -200,8 +246,54 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
               "unresolved_references": {
-                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
                 "items": {
                   "minLength": 1,
                   "type": "string"
@@ -251,8 +343,54 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
               "unresolved_references": {
-                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
                 "items": {
                   "minLength": 1,
                   "type": "string"
@@ -306,8 +444,54 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
               "unresolved_references": {
-                "description": "Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved.",
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
                 "items": {
                   "minLength": 1,
                   "type": "string"

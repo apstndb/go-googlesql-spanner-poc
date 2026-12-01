@@ -23,11 +23,20 @@ func planAccessPathJSONSchema() map[string]interface{} {
 	}
 	properties["key_columns"] = stringListSchema("Catalog key columns in declared key order; empty when schema facts are unavailable.")
 	properties["stored_columns"] = stringListSchema("Catalog stored columns; empty when schema facts are unavailable.")
+	referenceCandidate := objectSchema([]interface{}{"reference", "operator_index", "operator", "child_index"}, map[string]interface{}{
+		"reference":      stringSchema("Verbatim Reference symbol also listed in unresolved_references."),
+		"operator_index": nonNegativeIntegerSchema("PlanNode index carrying the unique matching output link."),
+		"operator":       planAccessPathEvidenceStringSchema("Raw name of the node carrying the output link."),
+		"child_index":    nonNegativeIntegerSchema("PlanNode index at the other end of the matching scalar output link."),
+		"link_type":      stringSchema("Raw ChildLink type, when recorded."),
+		"scan_target":    stringSchema("Raw target name when the matching operator reports a scan target."),
+	})
 	condition := objectSchema([]interface{}{"index", "expression", "columns"}, map[string]interface{}{
 		"index":                 nonNegativeIntegerSchema("Immediate condition child PlanNode index."),
 		"expression":            planAccessPathEvidenceStringSchema("Verbatim backend short description; empty when unavailable."),
 		"columns":               stringListSchema("Sorted, duplicate-free set of column references proven by this scan's Reference bindings."),
-		"unresolved_references": stringListSchema("Sorted, duplicate-free backend Reference symbols without a binding on this scan. Their origin is unresolved."),
+		"unresolved_references": stringListSchema("Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan."),
+		"reference_candidates":  arraySchema(referenceCandidate),
 	})
 	for _, field := range []string{"seek_conditions", "residual_conditions", "timestamp_conditions", "search_conditions"} {
 		properties[field] = arraySchemaAllowEmpty(condition)

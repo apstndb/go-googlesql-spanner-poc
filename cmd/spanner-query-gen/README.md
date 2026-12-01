@@ -670,7 +670,8 @@ result struct; other result modes retain their row-struct requirement.
 Reports and CEL expose scan-local `access_paths` with seek and residual
 expressions, proven local column references, and catalog key facts. Full and
 summary JSON and YAML reports also list each condition's
-`unresolved_references`. Pass `--annotate seekability` to format positive
+`unresolved_references` together with optional `reference_candidates` for
+unique exact scalar output-link matches in the plan. Pass `--annotate seekability` to format positive
 range-key metadata as `k/N` against the effective key width, including
 implicit primary-key columns on regular secondary indexes. This `k/N`
 annotation compares widths and does not prove prefix coverage, so a full-width
