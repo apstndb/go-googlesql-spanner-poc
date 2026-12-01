@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-12-01",
+  "recorded_on": "2026-12-02",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
     "catalog-identity-20260906/probe.go.txt": "adc1c9869760432b65d7af4aef306a41c51967f2091bf7329acadab4b6ec5db3",
@@ -2774,6 +2774,11 @@
     "seek-prefix-units-20261129/model-controls/fixture.json": "1038d7bce6b4ea08b2647531c4b163ff26b547d52093568690cc3cdd5e544c0b",
     "seek-prefix-units-20261129/model-controls/review-controls/fixture.json": "fe8c3267afc48b8ad246bede8d47872579f2c258812a321d6a788f40611c7c1b",
     "seek-prefix-units-20261129/model-controls/review-controls/profiles.json": "03acb6248e5495190098a59420720b8f1d4f6e34ee50a0b1ea650ef7609b2a2e",
+    "seek-type-function-atlas-20261202/cases.tsv": "17e186852f1eccb50098864ee41a2086a26d8f7d4fdb8e2ec9fdd01a254244af",
+    "seek-type-function-atlas-20261202/diagnostics.tsv": "93d24c3fae175eb3617401584c9b77eb132d95d5ddbdf2c2d0e1be370c61851a",
+    "seek-type-function-atlas-20261202/fixtures.json": "bae171c5c3185f204fad7f3347ac505e36e56ccf617b8654b89b608b10e33b31",
+    "seek-type-function-atlas-20261202/functions.tsv": "2838ca59c99bb80a290aa433274b0393d3d0b74f596c90e5617bf3d3b6986a3f",
+    "seek-type-function-atlas-20261202/plans.tsv": "87339a38f98dc562c91392f5562cf5be1b62a2c07e06ca470b6756d1ae3d1f5e",
     "managed-recheck-20261127/fixture-results.json": "12a5ac4df4bf8f1c7999a05a5eadad5415b8522eebbba5c575a3f4a5ae8857ff",
     "managed-recheck-20261127/fixtures.json": "9bca4d88b5e5e0d670a4ff1b28906a85a2183855817714b1ab2b294024df68b6",
     "managed-recheck-20261127/quota.go.txt": "c529034217fbc82974fbd3638454ce3d4a97520bc84e183300abe5a3a47bc2bd",

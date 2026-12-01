@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| Omni r4 LTS.3 and r5.2, 2026-12-02 JST | [Typed functions in Seek Condition and Split Range](seek-type-function-atlas-20261202.md). Typed primary keys, bound expressions and operator-local conditions. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-01 JST | [Indexed mixed-transaction counts](mixed-disjoint-key-bounds-20261112.md#managed-and-omni-calibration-december-1). All 42 phase pairs matched, including unique-key conflict controls. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-11-28 to 2026-11-30 JST | [Composite index seek counts](seek-count-prefix-units-20261129.md). All 771 paired profiles agree on seek counts, scanned rows and captured plan fields, including the ten-row model and review controls. |
 | Managed, Omni r4 LTS.3 / r5.2 and Emulator 1.5.59, 2026-11-27 UTC | [Query limits, graph casts and array-partitioned search indexes](managed-revalidation-20261127.md). Both managed dialects at the 10,000-parameter boundary, newly successful graph casts, repeated-value search and two rejected reconstructed indexes. |
