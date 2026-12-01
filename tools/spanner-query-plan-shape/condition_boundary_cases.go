@@ -6,6 +6,25 @@ CREATE TABLE CommitTimestampKeys (
   RowId INT64 NOT NULL,
   Payload STRING(MAX),
 ) PRIMARY KEY(CommitTs, RowId);
+
+CREATE TABLE SeekOwners (
+  Owner STRING(MAX) NOT NULL,
+  OwnerHash BYTES(32) NOT NULL,
+) PRIMARY KEY (Owner);
+CREATE TABLE SeekEvents (
+  OwnerHash BYTES(32) NOT NULL,
+  Owner STRING(MAX) NOT NULL,
+  Note STRING(MAX),
+) PRIMARY KEY (OwnerHash, Owner);
+CREATE TABLE SeekLogs (
+  Shard INT64 NOT NULL,
+  Id INT64 NOT NULL,
+  Note STRING(MAX),
+  Owner STRING(MAX) NOT NULL,
+) PRIMARY KEY (Shard, Id);
+CREATE INDEX SeekLogsByNote ON SeekLogs(Note);
+CREATE NULL_FILTERED INDEX SeekLogsByNonNullNote ON SeekLogs(Note);
+CREATE INDEX SeekLogsByOwner ON SeekLogs(Owner);
 `
 
 // conditionBoundaryQueries compares predicates that are logically similar but
@@ -53,4 +72,15 @@ SELECT Payload FROM CommitTimestampKeys WHERE CommitTs > TIMESTAMP_SUB(CURRENT_T
 	{Label: "condition-boundary/join/merge-key-plus-inequality", SQL: `SELECT a.AlbumId, s.TrackId FROM Albums AS a JOIN@{JOIN_METHOD=MERGE_JOIN} Songs AS s ON a.SingerId = s.SingerId AND a.AlbumId < s.AlbumId`},
 	{Label: "condition-boundary/join/apply-equality", SQL: `SELECT a.AlbumId, s.TrackId FROM Albums AS a JOIN@{JOIN_METHOD=APPLY_JOIN, BATCH_MODE=FALSE} Songs AS s ON a.SingerId = s.SingerId`},
 	{Label: "condition-boundary/join/apply-key-plus-range", SQL: `SELECT a.AlbumId, s.TrackId FROM Albums AS a JOIN@{JOIN_METHOD=APPLY_JOIN, BATCH_MODE=FALSE} Songs AS s ON a.SingerId = s.SingerId AND a.AlbumId < s.AlbumId`},
+	{Label: "condition-boundary/join/apply-hash-batched", SQL: `SELECT e.Note FROM SeekOwners o JOIN@{JOIN_METHOD=APPLY_JOIN, FORCE_JOIN_ORDER=TRUE, BATCH_MODE=TRUE} SeekEvents e ON e.OwnerHash = SHA256(o.Owner) AND e.Owner = o.Owner`},
+	{Label: "condition-boundary/join/apply-hash-row", SQL: `SELECT e.Note FROM SeekOwners o JOIN@{JOIN_METHOD=APPLY_JOIN, FORCE_JOIN_ORDER=TRUE, BATCH_MODE=FALSE} SeekEvents e ON e.OwnerHash = SHA256(o.Owner) AND e.Owner = o.Owner`},
+	{Label: "condition-boundary/join/apply-hash-prefix", SQL: `SELECT e.Note FROM SeekOwners o JOIN@{JOIN_METHOD=APPLY_JOIN, FORCE_JOIN_ORDER=TRUE, BATCH_MODE=TRUE} SeekEvents e ON e.OwnerHash = SHA256(o.Owner)`},
+	{Label: "condition-boundary/join/apply-projected-hash-batched", SQL: `WITH p AS (SELECT Owner, SHA256(Owner) AS OwnerHash FROM SeekOwners) SELECT e.Note FROM p o JOIN@{JOIN_METHOD=APPLY_JOIN, FORCE_JOIN_ORDER=TRUE, BATCH_MODE=TRUE} SeekEvents e ON e.OwnerHash = o.OwnerHash AND e.Owner = o.Owner`},
+	{Label: "condition-boundary/join/apply-stored-key-batched", SQL: `SELECT e.Note FROM SeekOwners o JOIN@{JOIN_METHOD=APPLY_JOIN, FORCE_JOIN_ORDER=TRUE, BATCH_MODE=TRUE} SeekEvents e ON e.OwnerHash = o.OwnerHash AND e.Owner = o.Owner`},
+	{Label: "condition-boundary/scan/hash-parameter", SQL: `SELECT Note FROM SeekEvents WHERE OwnerHash = SHA256(@owner) AND Owner = @owner`, Params: map[string]interface{}{"owner": "A"}},
+	{Label: "condition-boundary/scan/hash-literal", SQL: `@{AUTO_PARAMETER='OFF'} SELECT Note FROM SeekEvents WHERE OwnerHash = SHA256('A') AND Owner = 'A'`},
+	{Label: "condition-boundary/scan/nullable-equality", SQL: `SELECT Id FROM SeekLogs@{FORCE_INDEX=SeekLogsByNote} WHERE Note = @note`, Params: map[string]interface{}{"note": "x"}},
+	{Label: "condition-boundary/scan/null-filtered-equality", SQL: `SELECT Id FROM SeekLogs@{FORCE_INDEX=SeekLogsByNonNullNote} WHERE Note = @note`, Params: map[string]interface{}{"note": "x"}},
+	{Label: "condition-boundary/scan/not-null-equality", SQL: `SELECT Id FROM SeekLogs@{FORCE_INDEX=SeekLogsByOwner} WHERE Owner = @owner`, Params: map[string]interface{}{"owner": "second"}},
+	{Label: "condition-boundary/scan/nullable-null-safe", SQL: `SELECT Id FROM SeekLogs@{FORCE_INDEX=SeekLogsByNote} WHERE Note IS NOT DISTINCT FROM @note`, Params: map[string]interface{}{"note": "x"}},
 }

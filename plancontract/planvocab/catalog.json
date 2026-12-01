@@ -298,11 +298,11 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/condition_boundary_cases.go",
-        "sha256": "b700f4591fa49cb91d4f92949e4850420a55e1df0113dfc54694bdddc1192b09"
+        "sha256": "ae359fa8e3533b437c23e177a95bbbacdaed3a80888f97e6692f1f2ddb1c6311"
       },
       {
         "path": "tools/spanner-query-plan-shape/condition_boundary_omni_test.go",
-        "sha256": "7bbaec7eac980edcd69c960512ef162b5b6ce30356640a5e0ddf9496e35f1a02"
+        "sha256": "2ac93de34a708e42779cad58e829fa70b9571ad987793468a6e2ca4a857878fa"
       },
       {
         "path": "tools/spanner-query-plan-shape/dml_surface_omni_test.go",
@@ -314,7 +314,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/expectation_manifest_contract_test.go",
-        "sha256": "ea78b5ef55f614b87f337b0f74919a23c848bd185080634e503b2021d458f2d1"
+        "sha256": "f7a2a24848cee0a1de418e0f72d00bce488b7d8d03b3bcba9a3023f235716ca1"
       },
       {
         "path": "tools/spanner-query-plan-shape/expression_index_cases.go",
@@ -498,7 +498,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/testdata/condition_boundary_expectations.json",
-        "sha256": "17b22c72d1d3ad0fb2434e22550929555794a1dff10570eadf6f4f28c6da56e3"
+        "sha256": "1c3dc9ad7d7dcd5e06b7f9b4da21f9e07b728eecdb2705bfad8d2e7f4434ce23"
       },
       {
         "path": "tools/spanner-query-plan-shape/testdata/dml_expectations.json",
