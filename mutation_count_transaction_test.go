@@ -105,14 +105,14 @@ func TestMutationCountMixedDisjointCompositeKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMutationInterval(t, r.Effective, 0, mutationTestInt(5))
+	assertMutationInterval(t, r.Effective, 5, mutationTestInt(5))
 	assertMutationInterval(t, r.OldRows.Statements[0].Count, 3, mutationTestInt(3))
 	assertMutationInterval(t, r.OldRows.BufferedCommit.Count, 2, mutationTestInt(2))
-	if !slices.Contains(r.Bounds.Reasons, "mixed_stage_disjoint_primary_keys_upper_bound") || r.Bounds.LimitVerdict != "within_each_model_boundary_only" || r.Bounds.GateEligible {
+	if !slices.Contains(r.Bounds.Reasons, "mixed_stage_disjoint_primary_keys_exact_sum") || r.Bounds.LimitVerdict != "within_each_model_boundary_only" || r.Bounds.GateEligible {
 		t.Fatal(r.Bounds)
 	}
 	// Key extraction must not silently turn the predicate into a row-count
-	// assertion, a written PK, or an exact additive transaction estimate.
+	// assertion or a written PK.
 	unknownRows, err := a.AnalyzeTransaction(input, MutationCountOptions{})
 	if err != nil || unknownRows.Effective.Upper != nil {
 		t.Fatal(unknownRows, err)
@@ -120,6 +120,33 @@ func TestMutationCountMixedDisjointCompositeKeys(t *testing.T) {
 	ops, err := a.dmlOperations(input.Statements)
 	if err != nil || len(ops) != 1 || len(ops[0].Columns) != 1 || len(ops[0].Values) != 1 {
 		t.Fatal("predicate changed the written columns", ops, err)
+	}
+}
+
+func TestMutationCountMixedExactSumRequiresUnindexedSharedTable(t *testing.T) {
+	const ddl = `CREATE TABLE Events(Shard INT64 NOT NULL,Id INT64 NOT NULL,Note STRING(MAX),Label STRING(MAX)) PRIMARY KEY(Shard,Id);`
+	input := MutationCountTransaction{
+		Statements: []string{"UPDATE Events SET Note='n' WHERE Shard=1 AND Id=2"},
+		Mutations:  json.RawMessage(`[{"insert":{"table":"Events","columns":["Shard","Id","Note","Label"],"values":[["1","3","new","y"]]}}]`),
+	}
+	facts := MutationCountOptions{Facts: []MutationCountRowFacts{
+		{Rows: mutationTestInt(1), Exists: mutationTestBool(true), Old: map[string]interface{}{"Note": "old"}}, {},
+	}}
+	plain, err := mutationTestAnalyzer(t, ddl).AnalyzeTransaction(input, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertMutationInterval(t, plain.Effective, 7, mutationTestInt(7))
+
+	indexed, err := mutationTestAnalyzer(t, ddl+`CREATE INDEX EventsByNote ON Events(Note);`).AnalyzeTransaction(input, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRows := indexed.OldRows
+	if !oldRows.Statements[0].Count.exact() || !oldRows.BufferedCommit.Count.exact() ||
+		oldRows.Count.Lower != 0 || oldRows.Count.Upper == nil ||
+		!slices.Contains(oldRows.Reasons, "mixed_stage_disjoint_primary_keys_upper_bound") {
+		t.Fatalf("indexed transaction must retain conservative bounds: %+v", oldRows)
 	}
 }
 
@@ -171,7 +198,9 @@ func TestMutationCountMixedPrimaryKeyProof(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.disjoint {
-				if r.Effective.Upper == nil || r.Effective.Lower != 0 || r.Bounds.BufferedCommit.Count.Upper == nil || !slices.Contains(r.Bounds.Reasons, "mixed_stage_disjoint_primary_keys_upper_bound") {
+				hasProof := slices.Contains(r.Bounds.Reasons, "mixed_stage_disjoint_primary_keys_upper_bound") ||
+					slices.Contains(r.Bounds.Reasons, "mixed_stage_disjoint_primary_keys_exact_sum")
+				if r.Effective.Upper == nil || r.Bounds.BufferedCommit.Count.Upper == nil || !hasProof {
 					t.Fatal(r)
 				}
 			} else if r.Effective.Upper != nil || r.Bounds.BufferedCommit.Count.Upper != nil || !slices.Contains(r.Bounds.Reasons, "mixed_stage_related_writes_not_calibrated") {

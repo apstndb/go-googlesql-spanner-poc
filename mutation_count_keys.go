@@ -43,8 +43,8 @@ func mutationDMLPredicateKey(where *ast.Where) map[string]interface{} {
 	return key
 }
 
-// mutationStageKeysDisjoint proves only an upper-bound exception to the
-// relationship guard. FK/interleave effects, queues, and schema history remain
+// mutationStageKeysDisjoint proves nonoverlap of the base-row keys across
+// stages. FK/interleave effects, queues, and schema history remain
 // outside this proof, even when the explicitly written row keys differ.
 func mutationStageKeysDisjoint(s *mutationCountSchemaModel, dml, buffered []mutationCountOperation, related map[string]bool) bool {
 	isolated := map[string]bool{}

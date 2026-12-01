@@ -36,10 +36,10 @@ sources:
 The feedback was checked against the implementation derived from main
 `439bddbb9fa99b0df1d4f2c39e62c6c5e2175f17`. Its original `c38773c` example
 still lost both the buffered upper bound and the combined upper bound solely
-because the two stages targeted the same table. The root library and analyzer
-CLI now preserve the component upper sum when every related table passes a
-complete disjoint-key proof. This remains a conditional experimental bound,
-not an exact-count or quota-gate guarantee.
+because the two stages targeted the same table. The November 12 model retained
+the component upper sum when every related table passed a complete disjoint-key
+proof. See [Current model](#current-model) for when the analyzer can also retain
+the exact sum.
 
 ## Alternatives and scope
 
@@ -50,11 +50,10 @@ not an exact-count or quota-gate guarantee.
 | Prove complete key disjointness on isolated ordinary tables | Addresses the supplied example without interpreting general SQL | Selected; unknown keys and schema relationships retain the original fallback |
 | Propagate old rows or execute predicates locally | Could cover expressions, parameters, ranges and cascades | Requires a substantially broader execution/state model; deferred |
 
-For the selected case, the total is `[0, sum(component uppers)]`. The DML
-statement and buffered-commit intervals and quota boundaries remain separate.
-No exact additivity or lower-bound improvement is inferred. An unknown or
-overflowing component upper remains unknown. A whole-transaction observation
-can still narrow only the total.
+The November 12 model reported `[0, sum(component uppers)]` for the selected
+case. The DML statement and buffered-commit intervals and quota boundaries
+remain separate. An unknown or overflowing component upper remains unknown.
+A whole-transaction observation can narrow only the total.
 
 The proof accepts literal INSERT keys, single full-key Mutation deletes,
 ordinary explicit write keys, and mandatory unqualified `column = literal`
@@ -87,10 +86,20 @@ go run ./cmd/spanner-analyzer --mode mutation_count \
 
 The fixture updates `Events(Shard=1, Id=2)` and inserts `(1,3)` with only its
 two primary-key columns. One affected DML row and its old Note are explicit
-assertions. The DML interval is `[3,3]`, the buffered interval `[2,2]`, and the
-combined interval `[0,5]`, with reason
+assertions. At the time of the probe, the DML interval was `[3,3]`, the buffered
+interval `[2,2]`, and the combined interval `[0,5]`, with reason
 `mixed_stage_disjoint_primary_keys_upper_bound`. Omitting the row-count fact
 still leaves the DML and total upper bounds unknown.
+
+## Current model
+
+The November 12 results below record the model at the time of the probe.
+The current analyzer reports `[5,5]` for the example above. If both component
+counts are exact and every shared table lacks secondary indexes, the
+disjoint-key proof allows the analyzer to keep their exact sum. For indexed
+shared tables or inexact component counts, it keeps the previous zero lower
+bound. The proof still requires explicit keys and does not supply an
+affected-row count.
 
 ## Local observations, November 12
 
