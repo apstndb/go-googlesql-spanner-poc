@@ -205,9 +205,8 @@ func TestPlanReportPreservesUnresolvedConditionReferences(t *testing.T) {
 		return n
 	}
 	plan := &spannerpb.QueryPlan{PlanNodes: []*spannerpb.PlanNode{
-		{Index: 0, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Filter Scan",
-			Metadata:   mustStructPB(t, map[string]interface{}{"seekable_key_size": "2"}),
-			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 1}, {ChildIndex: 4, Type: "Residual Condition"}}},
+		{Index: 0, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Cross Apply",
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 12}, {ChildIndex: 14, Type: "Map"}}},
 		{Index: 1, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Scan",
 			Metadata: mustStructPB(t, map[string]interface{}{"scan_type": "TableScan", "scan_target": "Items"}),
 			ChildLinks: []*spannerpb.PlanNode_ChildLink{
@@ -223,12 +222,22 @@ func TestPlanReportPreservesUnresolvedConditionReferences(t *testing.T) {
 		scalar(9, "Parameter", "@shard"),
 		scalar(10, "Constant", "'$literal'"),
 		scalar(11, "Reference", "$batched_Code'"),
+		{Index: 12, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Compute",
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 13, Variable: "batched_Code'"}}},
+		scalar(13, "Constant", "'BC'"),
+		{Index: 14, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Filter Scan",
+			Metadata:   mustStructPB(t, map[string]interface{}{"seekable_key_size": "2"}),
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 1}, {ChildIndex: 4, Type: "Residual Condition"}}},
 	}}
 	before := proto.Clone(plan)
 	paths := planReportAccessPaths(plan, []plancontract.ScanTarget{{
 		Name: "Items", Kind: "table", KeyColumns: []string{"Shard", "ItemId"},
 	}})
 	path := paths[0]
+	want := []planReportReferenceCandidate{{Reference: "$batched_Code'", OperatorIndex: 12, Operator: "Compute", ChildIndex: 13}}
+	if !slices.Equal(path.SeekConditions[0].ReferenceCandidates, want) || !slices.Equal(path.ResidualConditions[0].ReferenceCandidates, want) {
+		t.Fatalf("reference candidates = %+v / %+v", path.SeekConditions[0].ReferenceCandidates, path.ResidualConditions[0].ReferenceCandidates)
+	}
 	if !slices.Equal(path.SeekColumns, []string{"Shard"}) || !slices.Equal(path.ResidualColumns, []string{"Code"}) ||
 		!slices.Equal(path.SeekConditions[0].UnresolvedReferences, []string{"$batched_Code'"}) ||
 		!slices.Equal(path.ResidualConditions[0].UnresolvedReferences, []string{"$batched_Code'"}) {
@@ -251,6 +260,7 @@ func TestPlanReportPreservesUnresolvedConditionReferences(t *testing.T) {
 			}
 			got := decoded.Queries[0].AccessPaths[0]
 			if !slices.Equal(got.SeekConditions[0].UnresolvedReferences, path.SeekConditions[0].UnresolvedReferences) ||
+				!slices.Equal(got.SeekConditions[0].ReferenceCandidates, want) ||
 				!slices.Equal(got.ResidualConditions[0].Columns, []string{"Code"}) ||
 				got.TimestampConditions == nil || got.SearchConditions == nil {
 				t.Fatalf("encoded report lost condition evidence: %s", data)
@@ -258,7 +268,7 @@ func TestPlanReportPreservesUnresolvedConditionReferences(t *testing.T) {
 		}
 	}
 	contract, err := json.Marshal(planContractReport(report))
-	if err != nil || strings.Contains(string(contract), "unresolved_references") ||
+	if err != nil || strings.Contains(string(contract), "unresolved_references") || strings.Contains(string(contract), "reference_candidates") ||
 		!strings.Contains(string(contract), "seek_conditions") {
 		t.Fatalf("contract projection = %s, error = %v", contract, err)
 	}
@@ -267,6 +277,51 @@ func TestPlanReportPreservesUnresolvedConditionReferences(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(rendered, "2/2") || !proto.Equal(plan, before) {
 		t.Fatalf("width display = %q, error = %v, raw plan unchanged = %t", rendered, err, proto.Equal(plan, before))
+	}
+
+	for _, tc := range []struct {
+		name           string
+		edit           func(*spannerpb.QueryPlan)
+		wantCandidates []planReportReferenceCandidate
+	}{
+		{"reordered nodes", func(plan *spannerpb.QueryPlan) {
+			slices.Reverse(plan.PlanNodes)
+		}, want},
+		{"duplicate output name", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[14].ChildLinks = append(plan.PlanNodes[14].ChildLinks,
+				&spannerpb.PlanNode_ChildLink{ChildIndex: 13, Variable: "batched_Code'"})
+		}, nil},
+		{"different suffix", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[12].ChildLinks[0].Variable = "batched_Code"
+		}, nil},
+		{"structure field only", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[12].ChildLinks[0].Variable = "batched_Code'.Field"
+		}, nil},
+		{"missing child", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[12].ChildLinks[0].ChildIndex = 99
+		}, nil},
+		{"named subquery in condition", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[5].ShortRepresentation.Subqueries = map[string]int32{"batched_Code'": 13}
+		}, nil},
+		{"named subquery outside condition", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[4].ShortRepresentation.Subqueries = map[string]int32{"batched_Code'": 13}
+		}, want},
+		{"nested subquery reuses reference", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[5].ChildLinks = append(plan.PlanNodes[5].ChildLinks,
+				&spannerpb.PlanNode_ChildLink{ChildIndex: 15})
+			plan.PlanNodes = append(plan.PlanNodes, scalar(15, "Scalar Subquery", "$sv_1", 12, 7))
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := proto.CloneOf(plan)
+			tc.edit(changed)
+			seek := planReportAccessPaths(changed, nil)[0].SeekConditions[0]
+			if !slices.Equal(seek.ReferenceCandidates, tc.wantCandidates) ||
+				!slices.Equal(seek.UnresolvedReferences, []string{"$batched_Code'"}) ||
+				!slices.Equal(seek.Columns, []string{"Shard"}) {
+				t.Fatalf("seek condition = %+v", seek)
+			}
+		})
 	}
 }
 

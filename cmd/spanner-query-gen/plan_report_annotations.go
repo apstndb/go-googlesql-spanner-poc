@@ -29,7 +29,17 @@ type planReportAccessPath struct {
 
 type planReportScanCondition struct {
 	plancontract.ScanCondition `yaml:",inline"`
-	UnresolvedReferences       []string `json:"unresolved_references,omitempty" yaml:"unresolved_references,omitempty"`
+	UnresolvedReferences       []string                       `json:"unresolved_references,omitempty" yaml:"unresolved_references,omitempty"`
+	ReferenceCandidates        []planReportReferenceCandidate `json:"reference_candidates,omitempty" yaml:"reference_candidates,omitempty"`
+}
+
+type planReportReferenceCandidate struct {
+	Reference     string `json:"reference" yaml:"reference"`
+	OperatorIndex int32  `json:"operator_index" yaml:"operator_index"`
+	Operator      string `json:"operator" yaml:"operator"`
+	ChildIndex    int32  `json:"child_index" yaml:"child_index"`
+	LinkType      string `json:"link_type,omitempty" yaml:"link_type,omitempty"`
+	ScanTarget    string `json:"scan_target,omitempty" yaml:"scan_target,omitempty"`
 }
 
 var planReportScanIdentifier = regexp.MustCompile(`^` + plancontract.IdentifierPattern + `$`)
@@ -54,15 +64,16 @@ func planReportAccessPaths(plan *spannerpb.QueryPlan, targets []plancontract.Sca
 	for _, node := range plan.GetPlanNodes() {
 		nodes[node.GetIndex()] = node
 	}
+	definitions := planReportVariableDefinitions(plan.GetPlanNodes(), nodes)
 	out := make([]planReportAccessPath, 0, len(paths))
 	for _, path := range paths {
 		bound := planReportScanVariables(nodes[path.ScanIndex], nodes)
 		reportPath := planReportAccessPath{
 			AccessPath: path, EffectiveKeyColumns: []string{},
-			SeekConditions:      planReportScanConditions(path.SeekConditions, nodes, bound),
-			ResidualConditions:  planReportScanConditions(path.ResidualConditions, nodes, bound),
-			TimestampConditions: planReportScanConditions(path.TimestampConditions, nodes, bound),
-			SearchConditions:    planReportScanConditions(path.SearchConditions, nodes, bound),
+			SeekConditions:      planReportScanConditions(path.SeekConditions, nodes, bound, definitions),
+			ResidualConditions:  planReportScanConditions(path.ResidualConditions, nodes, bound, definitions),
+			TimestampConditions: planReportScanConditions(path.TimestampConditions, nodes, bound, definitions),
+			SearchConditions:    planReportScanConditions(path.SearchConditions, nodes, bound, definitions),
 		}
 		if keys := planReportEffectiveKey(path, primaryKeys); keys != nil {
 			count := int64(len(keys))
@@ -87,31 +98,91 @@ func planReportScanVariables(scan *spannerpb.PlanNode, nodes map[int32]*spannerp
 	return bound
 }
 
-func planReportScanConditions(conditions []plancontract.ScanCondition, nodes map[int32]*spannerpb.PlanNode, bound map[string]bool) []planReportScanCondition {
+func planReportVariableDefinitions(planNodes []*spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanNode) map[string][]planReportReferenceCandidate {
+	definitions := make(map[string][]planReportReferenceCandidate)
+	for _, operator := range planNodes {
+		for _, link := range operator.GetChildLinks() {
+			name := link.GetVariable()
+			if name == "" {
+				continue
+			}
+			candidate := planReportReferenceCandidate{
+				OperatorIndex: operator.GetIndex(),
+				Operator:      operator.GetDisplayName(),
+				ChildIndex:    link.GetChildIndex(),
+				LinkType:      link.GetType(),
+				ScanTarget:    operator.GetMetadata().GetFields()["scan_target"].GetStringValue(),
+			}
+			if !slices.Contains(definitions[name], candidate) {
+				definitions[name] = append(definitions[name], candidate)
+			}
+		}
+	}
+	// A name with multiple output links remains ambiguous, even if one of
+	// those links lacks a scalar child in the captured plan.
+	for name, candidates := range definitions {
+		if len(candidates) != 1 || nodes[candidates[0].ChildIndex].GetKind() != spannerpb.PlanNode_SCALAR {
+			delete(definitions, name)
+		}
+	}
+	return definitions
+}
+
+func planReportScanConditions(conditions []plancontract.ScanCondition, nodes map[int32]*spannerpb.PlanNode, bound map[string]bool, definitions map[string][]planReportReferenceCandidate) []planReportScanCondition {
 	out := make([]planReportScanCondition, 0, len(conditions))
 	for _, condition := range conditions {
-		seen := make(map[int32]bool)
+		type expressionVisit struct {
+			index    int32
+			subquery bool
+		}
+		seen := make(map[expressionVisit]bool)
+		subqueryNames := make(map[string]bool)
 		var unresolved []string
-		var visit func(*spannerpb.PlanNode)
-		visit = func(node *spannerpb.PlanNode) {
-			if node == nil || node.GetKind() == spannerpb.PlanNode_RELATIONAL || seen[node.GetIndex()] {
+		var visit func(*spannerpb.PlanNode, bool)
+		visit = func(node *spannerpb.PlanNode, inSubquery bool) {
+			if node == nil || node.GetKind() == spannerpb.PlanNode_RELATIONAL {
 				return
 			}
-			seen[node.GetIndex()] = true
-			if node.GetDisplayName() == "Reference" {
-				name := node.GetShortRepresentation().GetDescription()
-				if name != "" && !bound[strings.TrimPrefix(name, "$")] {
-					unresolved = append(unresolved, name)
+			operator := node.GetDisplayName()
+			inSubquery = inSubquery || operator == "Scalar Subquery" || operator == "Array Subquery"
+			key := expressionVisit{index: node.GetIndex(), subquery: inSubquery}
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			for name := range node.GetShortRepresentation().GetSubqueries() {
+				subqueryNames[strings.TrimPrefix(name, "$")] = true
+			}
+			if operator == "Reference" {
+				reference := node.GetShortRepresentation().GetDescription()
+				name := strings.TrimPrefix(reference, "$")
+				if reference != "" && !bound[name] {
+					unresolved = append(unresolved, reference)
+					if inSubquery {
+						subqueryNames[name] = true
+					}
 				}
 			}
 			for _, link := range node.GetChildLinks() {
-				visit(nodes[link.GetChildIndex()])
+				visit(nodes[link.GetChildIndex()], inSubquery)
 			}
 		}
-		visit(nodes[condition.Index])
+		visit(nodes[condition.Index], false)
 		slices.Sort(unresolved)
+		unresolved = slices.Compact(unresolved)
+		var candidates []planReportReferenceCandidate
+		for _, reference := range unresolved {
+			name := strings.TrimPrefix(reference, "$")
+			// Preserve the existing symbol list while leaving names in
+			// subquery scope out of the plan-wide candidate lookup.
+			if matches := definitions[name]; len(matches) == 1 && !subqueryNames[name] {
+				candidate := matches[0]
+				candidate.Reference = reference
+				candidates = append(candidates, candidate)
+			}
+		}
 		out = append(out, planReportScanCondition{
-			ScanCondition: condition, UnresolvedReferences: slices.Compact(unresolved),
+			ScanCondition: condition, UnresolvedReferences: unresolved, ReferenceCandidates: candidates,
 		})
 	}
 	return out

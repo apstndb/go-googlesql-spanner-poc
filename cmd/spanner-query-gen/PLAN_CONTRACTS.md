@@ -924,16 +924,49 @@ not guessed to be a local column. Empty column evidence does not prove that a
 predicate has no columns when a binding is unavailable.
 
 Full and summary JSON and YAML reports include an optional
-`unresolved_references` field on each scan condition. This lexically sorted,
+`unresolved_references` list on each scan condition. This lexically sorted,
 deduplicated list records typed backend `Reference` symbols that lack a
 recognized column binding on the owning scan. Parameters and literals never
-appear in this list. The report preserves each symbol without inferring its
-producer.
+appear in this list.
 
-In a batched Apply plan, a seek condition can report `Shard` in `columns` and
-`"$batched_Code"` in `unresolved_references` while the scan-local `Code`
-column appears in the residual condition. CEL inputs and the shared
-`AccessPath` contract remain unchanged.
+Each condition can also include an optional `reference_candidates` array,
+sorted by `reference`. Each candidate name also appears in
+`unresolved_references`. An entry appears when stripping a single leading `$`
+from the `Reference` symbol matches a unique exact `ChildLink` variable name
+across the plan with an existing scalar child node. Lookup preserves exact
+case, punctuation, and suffixes, and the entry retains the original
+`reference` string.
+
+Each candidate records `operator` and raw `PlanNode` indices in
+`operator_index` and `child_index`. Entries also include optional `link_type`
+from that output link's own raw type and optional `scan_target` from the
+candidate operator's metadata, which preserves target context in summary
+reports that omit the operator tree.
+
+Missing matches, duplicate bindings on distinct links, absent or non-scalar
+child nodes, and conflicting expression-local subquery mappings omit the
+candidate entry and leave the symbol in `unresolved_references`. The candidate
+lookup also skips references inside nested scalar or array subqueries. A
+whole-structure reference requires its own named output link.
+
+In a hash join, a Probe-side residual condition can report `K` in `columns`
+and `"$existence_filter"` in `unresolved_references` alongside a candidate
+naming the Build-side `BloomFilterBuild` operator. The join connects
+`BloomFilterBuild` through a `Build` link, and `BloomFilterBuild`'s own output
+link carries no `link_type`. The captured plan produces the following entry.
+
+```yaml
+reference_candidates:
+  - reference: "$existence_filter"
+    operator_index: 2
+    operator: BloomFilterBuild
+    child_index: 9
+```
+
+An entry identifies a named output link in the captured plan. Establishing
+table-column lineage or runtime evaluation order requires following the value
+through its operators. `reference_candidates` is report-only and leaves
+confirmed scan-local columns, CEL contract inputs, and the raw plan unchanged.
 
 `seek_columns`, `residual_columns`, and each condition's `columns` are
 duplicate-free sets serialized in lexicographic order. `key_columns` preserves
