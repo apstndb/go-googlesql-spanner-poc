@@ -53,6 +53,7 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-11-28 JST, r4 LTS.3 arm64 | First focused coverage | The 707-profile prefix and LIMIT matrix matches the November 29 managed replay, including fixed and discrete key bounds. | [Composite index seek counts](../seek-count-prefix-units-20261129.md) |
 | 2026-11-29 and 30 JST, r4 LTS.3 arm64 | Follow-up | Two 32-profile ten-row suites separated LIMIT and discrete key effects, LastName upper bounds, and disjoint seek intervals. Both matched the managed replays. | [Model and review controls](../seek-count-prefix-units-20261129.md#model-checks-on-a-separate-ten-row-fixture) |
 | 2026-12-01 JST, r4 LTS.3 arm64 | Follow-up | Matched managed Spanner across 42 DML-only, Mutation-only, and mixed commit phase pairs. | [Indexed CommitStats](../mixed-disjoint-key-bounds-20261112.md#managed-and-omni-calibration-december-1) |
+| 2026-12-02 JST, r4 LTS.3 and r5.2 (linux/arm64) | Follow-up | Compared typed scalar, graph, search and ANN plans. | [Function and type atlas](../seek-type-function-atlas-20261202.md) |
 
 ## Publication and source context
 
