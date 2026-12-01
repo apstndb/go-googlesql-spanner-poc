@@ -505,6 +505,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/seek-disjoint-intervals-20261201",
+      "path": "knowledge/research/runtime-verification/seek-disjoint-intervals-20261201.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/seek-type-function-atlas-20261202",
       "path": "knowledge/research/runtime-verification/seek-type-function-atlas-20261202.md",
       "parent_entry_id": "research/runtime-verification/index",
