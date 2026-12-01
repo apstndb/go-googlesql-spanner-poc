@@ -524,5 +524,36 @@
       "skipped_tests": [],
       "gowork": "off"
     }
-  ]
+  ],
+  "lsp_sql_probes": {
+    "valid": 13,
+    "invalid": 7,
+    "rejected_cases": {
+      "begin_transaction": "InvalidArgument",
+      "commit_transaction": "InvalidArgument",
+      "rollback_transaction": "InvalidArgument",
+      "create_temp_table_as_select": "InvalidArgument",
+      "merge_dml": "InvalidArgument",
+      "drop_placement": "NotFound",
+      "create_model_if_not_exists_without_input_output": "Unimplemented"
+    },
+    "source_log_sha256": "cb9dd815e71c936a2233a28b49ddf7f56e05f82972e50e4a2fe56352a8672476"
+  },
+  "release_commit": "3fd00169a00eff4dcfa1ff41a9a6cec3449f0acb",
+  "local_inputs_sha256": {
+    "memefish-lsp-source-files.json": "1de3f437de11e6bdfd7663e3971d41eaff6e72cfb5816fed07884891d0be2c36",
+    "spanner-lock-lab-working.patch": "03a69e3a9a426c6688be86a6e3fd64308a5d1e4e482d1303965cbf84b12cf950",
+    "spanner-emulator-survey-working.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "mycli-probe.go.txt": "00492d0147666d6d76e30cea57b6a0f279911801f497d624fbd2fd698bb04e6e"
+  },
+  "go_api_server_playground_modules": {
+    "before": {
+      "github.com/apstndb/spanemuboost": "v0.2.16",
+      "cloud.google.com/go/spanner": "v1.73.0"
+    },
+    "after": {
+      "github.com/apstndb/spanemuboost": "v0.4.10-alpha.1",
+      "cloud.google.com/go/spanner": "v1.82.0"
+    }
+  }
 }
