@@ -1322,7 +1322,7 @@ func TestLoadQueriesConditionBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadQueries(%q) error = %v", "condition_boundaries", err)
 	}
-	if got, want := len(queries), 38; got != want {
+	if got, want := len(queries), 49; got != want {
 		t.Fatalf("condition boundary query count = %d, want %d", got, want)
 	}
 	seen := make(map[string]struct{}, len(queries))
@@ -1341,7 +1341,7 @@ func TestLoadQueriesConditionBoundaries(t *testing.T) {
 			parameterized++
 		}
 	}
-	if got, want := parameterized, 2; got != want {
+	if got, want := parameterized, 7; got != want {
 		t.Errorf("parameterized condition boundary cases = %d, want %d", got, want)
 	}
 	ddls, err := loadDDLs("condition_boundaries", nil)
@@ -1349,7 +1349,7 @@ func TestLoadQueriesConditionBoundaries(t *testing.T) {
 		t.Fatalf("loadDDLs(%q) error = %v", "condition_boundaries", err)
 	}
 	joined := strings.Join(ddls, "\n")
-	for _, want := range []string{"CREATE TABLE Songs", "CREATE INDEX SongsBySongName", "CREATE TABLE Albums", "CREATE TABLE CommitTimestampKeys"} {
+	for _, want := range []string{"CREATE TABLE Songs", "CREATE INDEX SongsBySongName", "CREATE TABLE Albums", "CREATE TABLE CommitTimestampKeys", "CREATE TABLE SeekEvents", "CREATE NULL_FILTERED INDEX SeekLogsByNonNullNote"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("condition boundary DDL is missing %q", want)
 		}
@@ -1394,7 +1394,7 @@ func TestLoadQueriesConditionBoundaries(t *testing.T) {
 		}
 		patternCount += len(expectation.Patterns)
 	}
-	if got, want := patternCount, 62; got != want {
+	if got, want := patternCount, 79; got != want {
 		t.Errorf("condition boundary operator patterns = %d, want %d", got, want)
 	}
 }
