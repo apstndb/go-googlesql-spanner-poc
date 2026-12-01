@@ -52,9 +52,10 @@ matrix, with 5,314 pass events. Rerunning the core package at parallelism
 four with a 25-minute limit passed. It skipped the separate Omni smoke test.
 
 The consumer set came from public pkgsite metadata and local module/import
-scans. The receipt fingerprints the LSP source inventory, two working patches
-and the local mycli probe. Exact replay of these local additions requires the
-original files.
+scans. The receipt fingerprints the LSP and local survey source inventories, the
+lock-lab working patch and the mycli probe. The survey patch captured zero
+bytes. The inventories identify the files listed at capture time. Exact replay
+of local additions requires the original files.
 
 ## Runtime identity and boundaries
 
@@ -98,12 +99,15 @@ catalog expectation that failed after a successful `r4` startup.
 The [suite receipt](evidence/spanemuboost-alpha-downstream-20261007/summary.json)
 records the revision, module directory, Go toolchain, workspace mode and
 command for the sixteen consumer runs. The two catalog controls record the
-command, dependency version and exit status for the same local survey fixture. For each alpha-selected module, check
-out its recorded revision, run `GOWORK=off go get github.com/apstndb/spanemuboost@v0.4.10-alpha.1`, and verify the version,
+command, dependency version and exit status for the same local survey fixture.
+
+For each alpha-selected module, check out its recorded revision, run
+`GOWORK=off go get github.com/apstndb/spanemuboost@v0.4.10-alpha.1`, and verify the version,
 checksum, and absence of a replacement with
 `go list -m -json github.com/apstndb/spanemuboost` (whereas the `v0.4.7`
-baseline control retains the snapshot's original dependency). Run each command
-from its module directory with Docker available, attached-runtime and
+baseline control retains the snapshot's original dependency). Run each suite from its module directory in the recorded workspace mode.
+The spanalyzer query generator and tools used the repository's go.work.
+Run with Docker available, attached-runtime and
 managed-test settings cleared, and `SPANEMUBOOST_ENABLE_OMNI_TESTS=1` set for
 Omni suites.
 

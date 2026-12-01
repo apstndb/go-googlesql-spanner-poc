@@ -544,7 +544,8 @@
     "memefish-lsp-source-files.json": "1de3f437de11e6bdfd7663e3971d41eaff6e72cfb5816fed07884891d0be2c36",
     "spanner-lock-lab-working.patch": "03a69e3a9a426c6688be86a6e3fd64308a5d1e4e482d1303965cbf84b12cf950",
     "spanner-emulator-survey-working.patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "mycli-probe.go.txt": "00492d0147666d6d76e30cea57b6a0f279911801f497d624fbd2fd698bb04e6e"
+    "mycli-probe.go.txt": "00492d0147666d6d76e30cea57b6a0f279911801f497d624fbd2fd698bb04e6e",
+    "spanner-emulator-survey-source-files.json": "a1d04d956b56c3ccbe02d6cec94ff953039e7148fdb3035837d8e85eabe8d353"
   },
   "go_api_server_playground_modules": {
     "before": {
