@@ -287,7 +287,7 @@ var predicateSeekControlQueries = []queryCase{
 
 // predicateSeekRejectedQueries cover NULL_FILTERED index hints with IS NULL predicates
 // under SEEKABLE_KEY_SIZE=0, which Spanner rejects because NULL entries are absent from
-// the forced index regardless of the requested seekable key size.
+// the forced index.
 var predicateSeekRejectedQueries = []queryCase{
 	{
 		Label: "nullable-is-null/null-filtered-metric-size-0",

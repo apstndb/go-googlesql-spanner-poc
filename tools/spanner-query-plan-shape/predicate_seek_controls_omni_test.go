@@ -17,7 +17,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var predicateSeekSampleVersions = []int{1, 5, latestOptimizerVersion}
+const predicateSeekExecutionVersion = 9
+
+var predicateSeekSampleVersions = []int{1, 5, 9}
 
 func TestIntegrationPredicateSeekControlsOnOmni(t *testing.T) {
 	ddls, err := parseBuiltInDDLs("predicate-seek-controls.sql", predicateSeekControlsDDL)
@@ -88,13 +90,13 @@ func TestIntegrationPredicateSeekControlsOnOmni(t *testing.T) {
 			// Adding an outer IS NOT NULL guard on the nullable join key stays at size 0 in v1 and v5,
 			// but v9 pushes ISNOTNULL($LabelKey) into the inner Seek Condition and reports size 2.
 			wantNotNullSize := "0"
-			if version == latestOptimizerVersion {
+			if version == 9 {
 				wantNotNullSize = "2"
 			}
 			notNullPlan := plans["correlated-guard/nullable-index-not-null-gated"]
 			assertPredicateControlPath(t, "correlated-guard/nullable-index-not-null-gated", version, notNullPlan,
 				"OptionalRecordsByLabelSlot", wantNotNullSize, []string{"LabelKey"}, []string{"LabelKey"})
-			if version == latestOptimizerVersion {
+			if version == 9 {
 				assertConditionContains(t, notNullPlan, "Scan", "Seek Condition", "ISNOTNULL($LabelKey)")
 			}
 		}
@@ -189,7 +191,7 @@ func TestIntegrationPredicateSeekControlsOnOmni(t *testing.T) {
 			assertPredicateControlPath(t, "cross-between/hash-probe-bounds-between", version, plans["cross-between/hash-probe-bounds-between"],
 				"IntervalSpansByDigestBounds", "0", []string{"BucketDigest"}, []string{"EndVal", "StartVal"})
 
-			if version < latestOptimizerVersion {
+			if version < 9 {
 				assertPredicateControlPath(t, "cross-between/probe-bounds-expanded", version, plans["cross-between/probe-bounds-expanded"],
 					"IntervalSpansByBounds", "2", []string{"EndVal", "StartVal"}, nil)
 				assertPredicateControlPath(t, "cross-between/hash-probe-bounds-expanded", version, plans["cross-between/hash-probe-bounds-expanded"],
@@ -336,7 +338,7 @@ func assertPredicateControlPath(t *testing.T, label string, version int, plan *s
 
 func profileScanStats(t *testing.T, client *spanner.Client, query queryCase, target string) (scannedRows int, seekCount int) {
 	t.Helper()
-	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, latestOptimizerVersion))
+	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, predicateSeekExecutionVersion))
 	stmt.Params = query.Params
 	iter := client.Single().QueryWithStats(t.Context(), stmt)
 	defer iter.Stop()
@@ -423,7 +425,7 @@ func seedPredicateSeekControls(t *testing.T, client *spanner.Client) {
 
 func readPredicateControlInt64s(t *testing.T, client *spanner.Client, query queryCase) []int64 {
 	t.Helper()
-	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, latestOptimizerVersion))
+	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, predicateSeekExecutionVersion))
 	stmt.Params = query.Params
 	var got []int64
 	err := client.Single().Query(t.Context(), stmt).Do(func(row *spanner.Row) error {
@@ -443,7 +445,7 @@ func readPredicateControlInt64s(t *testing.T, client *spanner.Client, query quer
 
 func readPredicateControlIntPairs(t *testing.T, client *spanner.Client, query queryCase) []string {
 	t.Helper()
-	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, latestOptimizerVersion))
+	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, predicateSeekExecutionVersion))
 	stmt.Params = query.Params
 	var got []string
 	err := client.Single().Query(t.Context(), stmt).Do(func(row *spanner.Row) error {
@@ -463,7 +465,7 @@ func readPredicateControlIntPairs(t *testing.T, client *spanner.Client, query qu
 
 func readPredicateControlIntTriples(t *testing.T, client *spanner.Client, query queryCase) []string {
 	t.Helper()
-	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, latestOptimizerVersion))
+	stmt := spanner.NewStatement(withOptimizerVersionStatementHint(query.SQL, predicateSeekExecutionVersion))
 	stmt.Params = query.Params
 	var got []string
 	err := client.Single().Query(t.Context(), stmt).Do(func(row *spanner.Row) error {
