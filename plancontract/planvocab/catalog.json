@@ -182,7 +182,7 @@
       },
       {
         "path": "plancontract/planvocab/catalog_source.json",
-        "sha256": "bd88e9fe6ab17f4467652a531d6506cec4ea7d7930c3145ef9b9df9109ad774a"
+        "sha256": "94ca4f8a41fdae2e927d481d94a1e4a047f1147b6cf2071457d42edb256b092f"
       },
       {
         "path": "research/spanner-query-plan-shape/AGGREGATE_FUNCTION_AGG_TYPE_OBSERVATIONS_2026-08-11.md",
@@ -1050,6 +1050,12 @@
       "kind": "RELATIONAL",
       "metadata": [
         {
+          "key": "order_preserving",
+          "values": [
+            "true"
+          ]
+        },
+        {
           "key": "subquery_cluster_node"
         }
       ],
@@ -1691,7 +1697,7 @@
           "kind": "SCALAR",
           "type": "Left",
           "variable": "present",
-          "multiple": false
+          "multiple": true
         },
         {
           "kind": "SCALAR",

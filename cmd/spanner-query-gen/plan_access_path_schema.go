@@ -51,6 +51,16 @@ func planAccessPathJSONSchema() map[string]interface{} {
 		required = append(required, key)
 	}
 	// Keep the report-only fields optional for previously generated reports.
+	properties["seek_key_predicates"] = arraySchemaAllowEmpty(objectSchema([]interface{}{"condition_index", "index", "expression", "kind", "operator", "column", "key_position"}, map[string]interface{}{
+		"condition_index": nonNegativeIntegerSchema("Seek condition root index."),
+		"index":           map[string]interface{}{"type": "integer", "minimum": -1},
+		"expression":      planAccessPathEvidenceStringSchema("Backend predicate expression."),
+		"kind":            stringSchema("Classification of this seek conjunct."),
+		"operator":        planAccessPathEvidenceStringSchema("Recognized predicate operator."),
+		"column":          planAccessPathEvidenceStringSchema("Scan-bound column when identifiable."),
+		"key_position":    map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0},
+	}))
+	properties["leading_equality_prefix"] = map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0}
 	properties["effective_key_columns"] = stringListSchema("Schema-derived scan key in index order, including missing base primary key columns. Empty when unknown.")
 	properties["effective_key_count"] = map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0, "description": "Schema-derived scan key width; null when unknown."}
 	properties["catalog_index_name"] = stringSchema("Resolved physical index name; scan_target retains the backend spelling.")
