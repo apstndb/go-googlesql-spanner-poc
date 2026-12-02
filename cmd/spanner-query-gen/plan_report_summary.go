@@ -10,6 +10,7 @@ const planReportSummaryVersionV1Alpha = "v1alpha-plan-summary-v1"
 // accidentally add bulky fields to summaries. Contracts are evaluated against
 // the full in-memory report before this serialization-only projection.
 type planReportSummary struct {
+	IndexComparisonTarget  string                         `json:"index_comparison_target,omitempty"`
 	ReportVersion          string                         `json:"report_version"`
 	Status                 string                         `json:"status"`
 	Backend                string                         `json:"backend"`
@@ -66,6 +67,7 @@ type planReportSummaryVariant struct {
 
 func summarizePlanReport(report planReport) planReportSummary {
 	summary := planReportSummary{
+		IndexComparisonTarget:  report.IndexComparisonTarget,
 		ReportVersion:          planReportSummaryVersionV1Alpha,
 		Status:                 report.Status,
 		Backend:                report.Backend,

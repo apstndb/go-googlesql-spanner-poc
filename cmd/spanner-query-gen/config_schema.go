@@ -238,6 +238,7 @@ func planReportJSONSchema() map[string]interface{} {
 			"input":                      map[string]interface{}{"$ref": "#/$defs/input"},
 			"plan_source":                map[string]interface{}{"$ref": "#/$defs/plan_source"},
 			"backend_identity":           map[string]interface{}{"$ref": "#/$defs/backend_identity"},
+			"index_comparison_target":    stringSchema("Query selected for index comparison."),
 			"created_database_cleanup":   enumSchema([]interface{}{"retain", "drop_created"}, "Requested policy for databases created by this command. Attached endpoints retain them by default; owned containers are removed on exit."),
 			"normalization":              map[string]interface{}{"$ref": "#/$defs/normalization"},
 			"target_summary":             map[string]interface{}{"$ref": "#/$defs/target_summary"},

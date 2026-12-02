@@ -40,8 +40,8 @@ github.com/apstndb/protoyaml v0.1.1 h1:qCxi4l6twinpF+tM3qXG2qeRq6OmIklWK+LWtuM1e
 github.com/apstndb/protoyaml v0.1.1/go.mod h1:bsZCSj3nYZKfLiKRogOxuUjlURUOJpBb+G5f1b3g5Fc=
 github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054 h1:qmZnzMCJ4KpMkNbkZMZfziCsWPII40o9yr0EWtw6XiM=
 github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054/go.mod h1:cLrG2DsQkdvmcsaI+AOrO18MvD/fV+gINjYneptn9oM=
-github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261112055308-0c08dadcc78d h1:DCk3CllLG0670I1+2zjDDGT7HD9Wznshk3CBuCZcUqc=
-github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261112055308-0c08dadcc78d/go.mod h1:Vl1j7FQMjC5Hwf6voq7/KXSNCqRoMUA3A/iuYs95gdA=
+github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261202163148-6438d3060665 h1:IJhTLQ2uBYL92YeiVPewM0/1qXfpdpgiZolSaDwiYe0=
+github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261202163148-6438d3060665/go.mod h1:fSKXESl/kh2bw8/SB1dGD3WDHfNjq9AdfhqHTy3kIxU=
 github.com/apstndb/spanemuboost v0.4.12 h1:oGd3jn1uus390E44SZXqm4cQK3838Kc+7MHgAgX5HX0=
 github.com/apstndb/spanemuboost v0.4.12/go.mod h1:urUe85EvqomWV4vCj2pALluNhIksbu9RAQZufgq1b8E=
 github.com/apstndb/spannerplan v0.3.3 h1:ej0V2dfyKnDeahSXC1yMhHbXRwwzG8v4R78V1EfEzDw=

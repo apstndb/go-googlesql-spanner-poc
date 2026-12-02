@@ -74,9 +74,29 @@ func TestIntegrationSeekGuardAndRangeOnOmni(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range plancontract.NormalizeAccessPaths(plan, nil) {
+			keys := map[string][]string{
+				"ByText": {"Txt"}, "NullableKeys": {"K"}, "KeyHistory": {"Digest", "Name", "Seq"},
+				"RangeBounds": {"Lo", "Hi"}, "Entries": {"G", "Kind", "Item", "Seq"},
+				"Products": {"Zone", "Id"}, "Notes": {"Bucket", "Id"},
+			}
+			targets := []plancontract.ScanTarget{{Name: c.scan, KeyColumns: keys[c.scan]}}
+			for _, p := range plancontract.NormalizeAccessPaths(plan, targets) {
 				if p.ScanTarget != c.scan {
 					continue
+				}
+				switch c.name {
+				case "null":
+					if p.LeadingEqualityPrefix == nil || *p.LeadingEqualityPrefix != 0 || len(p.SeekKeyPredicates) != 1 || p.SeekKeyPredicates[0].Kind != plancontract.SeekKeyPredicateNullPoint {
+						t.Fatalf("IS NULL classification: %+v", p.SeekKeyPredicates)
+					}
+				case "computed-prefix", "stored-prefix":
+					if p.LeadingEqualityPrefix == nil || *p.LeadingEqualityPrefix != 2 {
+						t.Fatalf("digest lookup classification: %+v", p.SeekKeyPredicates)
+					}
+				case "outer-guard":
+					if p.LeadingEqualityPrefix != nil {
+						t.Fatalf("outer reference received a known equality prefix: %+v", p.SeekKeyPredicates)
+					}
 				}
 				if c.name == "apply-batch" && (len(p.SeekConditions) != 1 || !strings.Contains(p.SeekConditions[0].Expression, "$batched_")) {
 					t.Fatalf("missing batch input guard: %v", p.SeekConditions)
