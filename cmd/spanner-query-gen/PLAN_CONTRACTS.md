@@ -923,6 +923,12 @@ the owning scan's bindings, so a foreign join variable or a string literal is
 not guessed to be a local column. Empty column evidence does not prove that a
 predicate has no columns when a binding is unavailable.
 
+In CEL, `p.seek_key_predicates` splits structurally verified top-level `AND` conjunctions of scan-owned `Seek Condition` roots ordered by zero-based `key_position` over `key_columns`, with non-key or unresolved conjuncts ordered last (`key_position: null`). Predicate kinds distinguish `equality` (`=` and `IS_NOT_DISTINCT_FROM`), `range`, `in_list`, `prefix`, `null_point` (`ISNULL`), `not_null` (`ISNOTNULL` / `IS NOT NULL`), reference-free parameter or constant `guard` checks, and `unknown` conjuncts (including unresolved outer references).
+
+`p.leading_equality_prefix` counts consecutive declared keys starting at position zero constrained by `equality`; for an index on `(Region, RecordedAt)`, `Region = @region AND RecordedAt >= @start` yields `1`, while reversing equality and range yields `0`. `guard` checks neither extend nor end the equality prefix, and `null_point` does not count as equality. Incomplete scan conditions, unavailable key metadata, or any `unknown` conjunct leave `p.leading_equality_prefix` `null`.
+
+Both `Search Predicate` and `Search Condition` child links populate `has_search_condition` and `search_conditions`. A larger prefix or key width describes structural `PLAN` predicate placement only and does not by itself guarantee fewer rows read or lower latency.
+
 Full and summary JSON and YAML reports include an optional
 `unresolved_references` list on each scan condition. This lexically sorted,
 deduplicated list records typed backend `Reference` symbols that lack a
@@ -1025,7 +1031,7 @@ separate Filter operator. A whole-query `no_full_scan` contract is unsuitable
 when a different, intentionally small table is fully scanned.
 
 The access-path compatibility marker is
-`normalization.access_paths_version: v1alpha.2`. Operator and child-edge
+`normalization.access_paths_version: v1alpha.3`. Operator and child-edge
 `expression` fields also preserve the backend short descriptions. Expressions
 participate in `operator_tree_sha256`, whose input revision is now `v1alpha.4`.
 ANN root/leaf components retain their backend scan kinds; logical ANN coalescing

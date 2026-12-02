@@ -163,3 +163,14 @@ func TestObservedIndexAliasesRetainPhysicalIdentityAndAmbiguity(t *testing.T) {
 		t.Fatalf("ambiguous aliases guessed: %+v", path)
 	}
 }
+
+func TestNormalizeSearchPredicateSpellings(t *testing.T) {
+	for _, role := range []string{"Search Condition", "Search Predicate"} {
+		plan := accessPathFixture(t)
+		plan.PlanNodes[2].ChildLinks[3].Type = role
+		p := NormalizeAccessPaths(plan, nil)[0]
+		if !p.HasSearchCondition || p.HasSeekCondition || len(p.SearchConditions) != 1 || len(p.SearchConditions[0].Columns) != 2 {
+			t.Fatalf("%s: %+v", role, p)
+		}
+	}
+}

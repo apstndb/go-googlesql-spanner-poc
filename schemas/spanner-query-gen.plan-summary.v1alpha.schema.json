@@ -92,6 +92,13 @@
           "type": "array",
           "uniqueItems": true
         },
+        "leading_equality_prefix": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "managed": {
           "description": "Whether the observed regular index is managed by the backend.",
           "type": "boolean"
@@ -403,6 +410,66 @@
               "index",
               "expression",
               "columns"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "seek_key_predicates": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "description": "Scan-bound column when identifiable.",
+                "type": "string"
+              },
+              "condition_index": {
+                "description": "Seek condition root index.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "expression": {
+                "description": "Backend predicate expression.",
+                "type": "string"
+              },
+              "index": {
+                "minimum": -1,
+                "type": "integer"
+              },
+              "key_position": {
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "description": "Classification of this seek conjunct.",
+                "enum": [
+                  "equality",
+                  "range",
+                  "in_list",
+                  "prefix",
+                  "null_point",
+                  "not_null",
+                  "guard",
+                  "unknown"
+                ]
+              },
+              "operator": {
+                "description": "Recognized predicate operator.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "condition_index",
+              "index",
+              "expression",
+              "kind",
+              "operator",
+              "column",
+              "key_position"
             ],
             "type": "object"
           },
