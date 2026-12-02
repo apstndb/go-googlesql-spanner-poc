@@ -44,6 +44,19 @@
               "digest": "sha256:7b8bcc80c16693536016fb75ea5d9a344119f3709364e06161ecbdd6f255bf21"
             }
           ]
+        },
+        {
+          "tag": "2026.r6",
+          "platforms": [
+            {
+              "platform": "linux/amd64",
+              "digest": "sha256:2819258e84e9df6fe6f1b844be151e52b64fb4bcc605c1aa554b719f2504b154"
+            },
+            {
+              "platform": "linux/arm64",
+              "digest": "sha256:cf741e2924ce078e58843b0f605fe18cb19d3038170e9736d124c9f7f0c4e18c"
+            }
+          ]
         }
       ]
     }

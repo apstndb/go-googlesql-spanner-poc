@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| Omni r4 LTS.3, r5.2 and r6, 2026-12-02 JST | [Three-suite integration and remote-function PLAN comparison](omni-r6-integration-20261202.md). Literal and table inputs across optimizer versions 1–9. |
 | Omni r4 LTS.3 and r5.2, 2026-12-02 JST | [Typed functions in Seek Condition and Split Range](seek-type-function-atlas-20261202.md). Typed primary keys, bound expressions and operator-local conditions. |
 | Managed GoogleSQL, Omni r4 LTS.3 / r5.2 / r6 and Emulator 1.5.59, 2026-12-02 JST | [GoogleSQL 2026.12.1 feature probes](googlesql-release-20261202.md). Upstream 2026.12.1 candidate probes on Omni r4 LTS.3 and r6 (with replay driver), plus three five-engine read-only positive-control batches. |
 | Omni r4 LTS.3 and r5.2, 2026-12-01 JST | [Disjoint integer ranges and parameter guards](seek-disjoint-intervals-20261201.md). Same-result range, membership and residual controls. |

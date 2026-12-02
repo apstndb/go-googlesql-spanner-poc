@@ -72,12 +72,14 @@ func TestImageForVersionKeepsDefaultAndAlternativeSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, platform := range []string{"linux/amd64", "linux/arm64"} {
-		alternative, err := ImageForVersion(root, "omni", "2026.r5.2", platform)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(alternative, ":2026.r5.2@sha256:") {
-			t.Fatalf("alternative = %q", alternative)
+		for _, version := range []string{"2026.r5.2", "2026.r6"} {
+			alternative, err := ImageForVersion(root, "omni", version, platform)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(alternative, ":"+version+"@sha256:") {
+				t.Fatalf("alternative for %s on %s = %q", version, platform, alternative)
+			}
 		}
 		defaultImage, err := ImageForPlatform(root, "omni", platform)
 		if err != nil {

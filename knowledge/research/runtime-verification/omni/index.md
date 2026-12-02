@@ -58,6 +58,8 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-01 JST, r4 LTS.3 and r5.2 (linux/arm64) | Follow-up | Increasing the row count in an excluded interval distinguished residual scans from separate seek ranges. | [Disjoint ranges and guards](../seek-disjoint-intervals-20261201.md) |
 | 2026-12-02 JST, linux/arm64 | First coverage | Replayed GoogleSQL 2026.12.1 cases for aggregate ordering, graph distinctness and candidate syntax. | [Upstream probes](../googlesql-release-20261202.md) |
 | 2026-12-02 JST, r4 LTS.3 and r5.2 (linux/arm64) | Follow-up | Compared typed scalar, graph, search and ANN plans. | [Function and type atlas](../seek-type-function-atlas-20261202.md) |
+| 2026-12-02 JST, r6 (linux/arm64) | First full integration run | All 18 remote-function PLAN requests returned `Internal`, matching r5.2. LTS.3 produced a plan for each request. | [Three-suite comparison](../omni-r6-integration-20261202.md) |
+| 2026-12-03 JST, r6 (linux/arm64) | Recheck | At `0ca88ff`, r6 passed query generation and schema reconstruction and returned gRPC `Internal` on all 18 remote-function PLAN requests. | [Clean-tree replay](../evidence/omni-r6-integration-20261202/replay-20261203.json) |
 
 ## Publication and source context
 
