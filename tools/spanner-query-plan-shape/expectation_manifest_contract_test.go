@@ -39,7 +39,7 @@ type expectationManifestContract struct {
 var expectationManifestContracts = []expectationManifestContract{
 	{Selector: "aggregate_functions", Manifest: "aggregate_function_expectations.json", Coverage: manifestCoverageExact, Plans: 29, Errors: 2, PatternCount: 62},
 	{Selector: "ai_plan", Manifest: "ai_plan_expectations.json", Coverage: manifestCoverageExact, Plans: 6, PatternCount: 16},
-	{Selector: "condition_boundaries", Manifest: "condition_boundary_expectations.json", Coverage: manifestCoverageExact, Plans: 38, PatternCount: 62},
+	{Selector: "condition_boundaries", Manifest: "condition_boundary_expectations.json", Coverage: manifestCoverageExact, Plans: 49, PatternCount: 79},
 	{Selector: "dml", Manifest: "dml_expectations.json", Coverage: manifestCoverageExact, Plans: 28, Errors: 1, PatternCount: 28},
 	{Selector: "expression_index", Manifest: "expression_index_expectations.json", Coverage: manifestCoverageExact, Plans: 4, PatternCount: 7},
 	{Selector: "full_text_search", Manifest: "facet_search_expectations.json", Coverage: manifestCoverageSubset, Plans: 4, PatternCount: 14},

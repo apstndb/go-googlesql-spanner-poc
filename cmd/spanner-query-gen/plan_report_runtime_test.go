@@ -170,7 +170,7 @@ func TestPlanReportRuntimePinsArePortableAndOverridable(t *testing.T) {
 			var image string
 			deps.NewColdStartRuntime = func(pin string) (spanemuboost.RuntimeHandle, error) { image = pin; return nil, nil }
 			selected, err := selectPlanReportRuntime(planReportOptions{Backend: "omni"}, t.TempDir(), deps)
-			if err != nil || !strings.Contains(image, ":2026.r4-lts.2@sha256:") || selected.Identity.Source != planReportIdentitySourceRuntimeTargets {
+			if err != nil || !strings.Contains(image, ":2026.r4-lts.3@sha256:") || selected.Identity.Source != planReportIdentitySourceRuntimeTargets {
 				t.Fatalf("external config pin = %+v, %q, %v", selected, image, err)
 			}
 			// Explicit overrides must be read and validated rather than silently

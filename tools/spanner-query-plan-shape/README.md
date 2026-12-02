@@ -696,7 +696,6 @@ seeking, residual filtering, and join-key evaluation:
 set -o pipefail
 /tmp/spanner-query-plan-shape \
   --case condition_boundaries \
-  --omni-image us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r2.1-beta \
   --output json \
   --continue-on-error \
   | /tmp/planvocab-check \
@@ -710,9 +709,25 @@ join residuals, one-side scan pushdown, Apply Join correlation, and a leading
 commit-timestamp primary key with `ALLOW_TIMESTAMP_PREDICATE_PUSHDOWN` enabled
 or disabled. The enabled case requires `Seek Condition` and `Timestamp
 Condition` on the same Scan. Add `--optimizer-version-matrix` without the
-unprefixed expectation manifest to repeat the 304-plan matrix. Expression text
-and version boundaries are checked by the focused Omni integration test and recorded in
+unprefixed expectation manifest to repeat the 441-plan matrix (49 cases
+across optimizer v1 through v9). The focused Omni integration test checks
+expression text and version boundaries. Earlier observations are recorded in
 [`CONDITION_BOUNDARY_OBSERVATIONS_2026-08-11.md`](../../research/spanner-query-plan-shape/CONDITION_BOUNDARY_OBSERVATIONS_2026-08-11.md).
+
+On Omni 2026.r4-lts.3, both batched and row Apply report `seekable_key_size=2`
+when `SHA256` of an outer column remains in the full-key Seek Condition. The
+stored key pair, `SHA256(@owner)`, and the folded literal with
+auto-parameterization off each report size `0`. The v9 stored-key batch plan
+uses `KeyRangeAccumulator`. Seeking by just the leading hash key reports size
+`1`. With a CTE-projected hash and SQL optimizer version hints v5 through v9,
+the seek consumes the projected key and reports size `0`.
+
+On the regular nullable index, parameterized equality uses
+`IS_NOT_DISTINCT_FROM` in the Seek Condition and retains `=` as a Residual
+Condition. With a NULL bind, the scan read the seeded NULL entry and ordinary
+equality returned no rows. Explicit `IS NOT DISTINCT FROM` returned the
+matching row with no equality residual. The `NULL_FILTERED` index and the `NOT
+NULL` key used ordinary `=` as the Seek Condition without a residual.
 
 Probe automatic, forced, mixed-key, and base-table access for GoogleSQL
 scalar-expression indexes:

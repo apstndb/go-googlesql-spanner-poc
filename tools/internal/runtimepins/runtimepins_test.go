@@ -17,7 +17,7 @@ func TestImageForPlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(image, "spanner-omni:2026.r4-lts.2@sha256:b607b1") {
+	if !strings.Contains(image, "spanner-omni:2026.r4-lts.3@sha256:e1ee15") {
 		t.Fatalf("ImageForPlatform() = %q", image)
 	}
 }
@@ -72,18 +72,20 @@ func TestImageForVersionKeepsDefaultAndAlternativeSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, platform := range []string{"linux/amd64", "linux/arm64"} {
-		alternative, err := ImageForVersion(root, "omni", "2026.r5.1", platform)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(alternative, ":2026.r5.1@sha256:") {
-			t.Fatalf("alternative = %q", alternative)
+		for _, version := range []string{"2026.r5.2", "2026.r6"} {
+			alternative, err := ImageForVersion(root, "omni", version, platform)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(alternative, ":"+version+"@sha256:") {
+				t.Fatalf("alternative for %s on %s = %q", version, platform, alternative)
+			}
 		}
 		defaultImage, err := ImageForPlatform(root, "omni", platform)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(defaultImage, ":2026.r4-lts.2@sha256:") {
+		if !strings.Contains(defaultImage, ":2026.r4-lts.3@sha256:") {
 			t.Fatalf("default after alternative lookup = %q", defaultImage)
 		}
 	}
@@ -102,8 +104,8 @@ func TestInvalidAlternativeCannotBeIgnoredByDefaultLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct{ name, old, replacement string }{
-		{"duplicate version", `"2026.r5.1"`, `"2026.r4-lts.2"`},
-		{"invalid alternative digest", "sha256:b918acd3c785bd13733d7dca6e6c029ef4ab8d7b63a0cd28800210a9bf976516", "sha256:invalid"},
+		{"duplicate version", `"2026.r5.2"`, `"2026.r4-lts.3"`},
+		{"invalid alternative digest", "sha256:7b8bcc80c16693536016fb75ea5d9a344119f3709364e06161ecbdd6f255bf21", "sha256:invalid"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if strings.Count(string(data), test.old) != 1 {

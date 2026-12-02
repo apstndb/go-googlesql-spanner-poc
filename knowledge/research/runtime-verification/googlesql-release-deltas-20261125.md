@@ -56,6 +56,8 @@ The Emulator 1.5.59 source pins the July tag and applies a Spanner-specific patc
 
 ## Remaining candidates
 
+The [November 27 follow-up](managed-revalidation-20261127.md#graph-behavior) tested the four candidates below on a populated managed fixture and compared the SQL on both Omni releases and Emulator.
+
 The managed test database exposed zero property graphs. The first three candidates require a graph with a node, a directed edge and scalar IDs. Past measurements and the upstream release dates establish independent reference points.
 
 - **NULL graph endpoints.** Force an unmatched OPTIONAL MATCH, verify that its edge is NULL, then apply `IS SOURCE OF` and `IS DESTINATION OF`. Compare with a matched edge. Upstream changed from an error to NULL, and Spanner documents three-valued results. [Reference cases](https://github.com/google/googlesql/blob/a09b0bd95dd55dba9478eb8f20a3971bc9e30b70/googlesql/compliance/testdata/graph_table.test#L1175-L1218) · [Spanner graph predicates](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/operators#is_source_predicate)

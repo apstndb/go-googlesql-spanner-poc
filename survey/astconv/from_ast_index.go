@@ -35,6 +35,12 @@ func fromCreateIndex(s *Schema, ci *ast.CreateIndex) error {
 		)
 	}
 
+	for _, key := range ci.Keys {
+		if key.Expr != nil {
+			return fmt.Errorf("index %q: expression keys are unsupported: %s", ci.Name.SQL(), key.Expr.SQL())
+		}
+	}
+
 	idx := &infoschem.Index{
 		TableSchema:    tableSchema,
 		TableName:      tableName,

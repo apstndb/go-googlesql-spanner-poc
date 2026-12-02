@@ -23,10 +23,20 @@ func planAccessPathJSONSchema() map[string]interface{} {
 	}
 	properties["key_columns"] = stringListSchema("Catalog key columns in declared key order; empty when schema facts are unavailable.")
 	properties["stored_columns"] = stringListSchema("Catalog stored columns; empty when schema facts are unavailable.")
+	referenceCandidate := objectSchema([]interface{}{"reference", "operator_index", "operator", "child_index"}, map[string]interface{}{
+		"reference":      stringSchema("Verbatim Reference symbol also listed in unresolved_references."),
+		"operator_index": nonNegativeIntegerSchema("PlanNode index carrying the unique matching output link."),
+		"operator":       planAccessPathEvidenceStringSchema("Raw name of the node carrying the output link."),
+		"child_index":    nonNegativeIntegerSchema("PlanNode index at the other end of the matching scalar output link."),
+		"link_type":      stringSchema("Raw ChildLink type, when recorded."),
+		"scan_target":    stringSchema("Raw target name when the matching operator reports a scan target."),
+	})
 	condition := objectSchema([]interface{}{"index", "expression", "columns"}, map[string]interface{}{
-		"index":      nonNegativeIntegerSchema("Immediate condition child PlanNode index."),
-		"expression": planAccessPathEvidenceStringSchema("Verbatim backend short description; empty when unavailable."),
-		"columns":    stringListSchema("Sorted, duplicate-free set of column references proven by this scan's Reference bindings."),
+		"index":                 nonNegativeIntegerSchema("Immediate condition child PlanNode index."),
+		"expression":            planAccessPathEvidenceStringSchema("Verbatim backend short description; empty when unavailable."),
+		"columns":               stringListSchema("Sorted, duplicate-free set of column references proven by this scan's Reference bindings."),
+		"unresolved_references": stringListSchema("Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan."),
+		"reference_candidates":  arraySchema(referenceCandidate),
 	})
 	for _, field := range []string{"seek_conditions", "residual_conditions", "timestamp_conditions", "search_conditions"} {
 		properties[field] = arraySchemaAllowEmpty(condition)
@@ -40,6 +50,21 @@ func planAccessPathJSONSchema() map[string]interface{} {
 	for _, key := range keys {
 		required = append(required, key)
 	}
+	// Keep the report-only fields optional for previously generated reports.
+	properties["seek_key_predicates"] = arraySchemaAllowEmpty(objectSchema([]interface{}{"condition_index", "index", "expression", "kind", "operator", "column", "key_position"}, map[string]interface{}{
+		"condition_index": nonNegativeIntegerSchema("Seek condition root index."),
+		"index":           map[string]interface{}{"type": "integer", "minimum": -1},
+		"expression":      planAccessPathEvidenceStringSchema("Backend predicate expression."),
+		"kind":            enumSchema([]interface{}{"equality", "range", "in_list", "prefix", "null_point", "not_null", "guard", "unknown"}, "Classification of this seek conjunct."),
+		"operator":        planAccessPathEvidenceStringSchema("Recognized predicate operator."),
+		"column":          planAccessPathEvidenceStringSchema("Scan-bound column when identifiable."),
+		"key_position":    map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0},
+	}))
+	properties["leading_equality_prefix"] = map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0}
+	properties["relationship_hint"] = enumSchema([]interface{}{"self_join_input", "index_back_join_candidate"}, "Inferred relationship from PLAN and SQL.")
+	properties["source_index_scan"] = nonNegativeIntegerSchema("Candidate source index scan node.")
+	properties["effective_key_columns"] = stringListSchema("Schema-derived scan key in index order, including missing base primary key columns. Empty when unknown.")
+	properties["effective_key_count"] = map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0, "description": "Schema-derived scan key width; null when unknown."}
 	properties["catalog_index_name"] = stringSchema("Resolved physical index name; scan_target retains the backend spelling.")
 	properties["index_origin"] = enumSchema([]interface{}{"ddl", "observed_snapshot"}, "Source of regular-index catalog facts.")
 	properties["managed"] = boolSchema("Whether the observed regular index is managed by the backend.")

@@ -169,11 +169,14 @@ func TestIntegrationMixedMutationPrimaryKeys(t *testing.T) {
 			if err != nil || (r.Effective.Upper == nil) != unknown {
 				t.Fatal("static bound", r, err)
 			}
+			if name == "feedback" && (r.Effective.Lower != 5 || *r.Effective.Upper != 5) {
+				t.Fatal("feedback control is not a point estimate", r.Effective)
+			}
 			var count *int64
 			if resp.CommitStats != nil {
 				count = &resp.CommitStats.MutationCount
-				if r.Effective.Upper != nil && *count > *r.Effective.Upper {
-					t.Fatal("observation exceeds upper bound", *count, r.Effective)
+				if *count < r.Effective.Lower || (r.Effective.Upper != nil && *count > *r.Effective.Upper) {
+					t.Fatal("observation outside interval", *count, r.Effective)
 				}
 				if name == "feedback" && *count != 5 {
 					t.Fatal("feedback control count", *count)

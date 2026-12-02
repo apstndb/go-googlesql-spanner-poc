@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"cloud.google.com/go/spanner"
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
+	"github.com/apstndb/spanalyzer/plancontract"
 )
 
 func TestIntegrationConditionBoundariesVersionMatrixOnOmni(t *testing.T) {
@@ -130,8 +132,91 @@ func TestIntegrationConditionBoundariesVersionMatrixOnOmni(t *testing.T) {
 			assertCondition(t, plans["condition-boundary/join/merge-key-plus-inequality"], "Merge Join", "Residual Condition", "($AlbumId < $AlbumId_1)")
 			assertCondition(t, plans["condition-boundary/join/apply-equality"], "Scan", "Seek Condition", "($SingerId_1 = $SingerId)")
 			assertCondition(t, plans["condition-boundary/join/apply-key-plus-range"], "Scan", "Seek Condition", "($SingerId_1 = $SingerId) AND ($AlbumId_1 > $AlbumId)")
+
+			// Older PLAN requests leave the projected hash in the inner seek.
+			projectedWidth := "2"
+			if version >= 5 {
+				projectedWidth = "0"
+			}
+			fullKey := []string{"Owner", "OwnerHash"}
+			for _, tc := range []struct {
+				label, width string
+				keys         []string
+			}{
+				{"join/apply-hash-batched", "2", fullKey},
+				{"join/apply-hash-row", "2", fullKey},
+				{"join/apply-hash-prefix", "1", []string{"OwnerHash"}},
+				{"join/apply-projected-hash-batched", projectedWidth, fullKey},
+				{"join/apply-stored-key-batched", "0", fullKey},
+				{"scan/hash-parameter", "0", fullKey},
+				{"scan/hash-literal", "0", fullKey},
+			} {
+				label := "condition-boundary/" + tc.label
+				paths := plancontract.NormalizeAccessPaths(plans[label], nil)
+				if !slices.ContainsFunc(paths, func(path plancontract.AccessPath) bool {
+					return path.ScanTarget == "SeekEvents" && path.SeekableKeySize == tc.width &&
+						slices.Equal(path.SeekColumns, tc.keys)
+				}) {
+					t.Errorf("%s: SeekEvents did not expose seek columns %v with size %s: %+v", label, tc.keys, tc.width, paths)
+				}
+			}
+			nullable := plans["condition-boundary/scan/nullable-equality"]
+			assertCondition(t, nullable, "Scan", "Seek Condition", "IS_NOT_DISTINCT_FROM($Note, @note)")
+			assertCondition(t, nullable, "Filter Scan", "Residual Condition", "($Note = @note)")
+			filtered := plans["condition-boundary/scan/null-filtered-equality"]
+			assertCondition(t, filtered, "Scan", "Seek Condition", "($Note = @note)")
+			assertNoCondition(t, filtered, "Filter Scan", "Residual Condition")
+			notNull := plans["condition-boundary/scan/not-null-equality"]
+			assertCondition(t, notNull, "Scan", "Seek Condition", "($Owner = @owner)")
+			assertNoCondition(t, notNull, "Filter Scan", "Residual Condition")
+			nullSafe := plans["condition-boundary/scan/nullable-null-safe"]
+			assertCondition(t, nullSafe, "Scan", "Seek Condition", "IS_NOT_DISTINCT_FROM($Note, @note)")
+			assertNoCondition(t, nullSafe, "Filter Scan", "Residual Condition")
 		})
 	}
+
+	t.Run("null parameter results", func(t *testing.T) {
+		if _, err := clients.Client.Apply(t.Context(), []*spanner.Mutation{
+			spanner.Insert("SeekLogs", []string{"Shard", "Id", "Note", "Owner"},
+				[]interface{}{int64(1), int64(1), spanner.NullString{}, "first"}),
+			spanner.Insert("SeekLogs", []string{"Shard", "Id", "Note", "Owner"},
+				[]interface{}{int64(1), int64(2), "x", "second"}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			label string
+			want  []int64
+		}{
+			{"nullable-equality", nil},
+			{"null-filtered-equality", nil},
+			{"nullable-null-safe", []int64{1}},
+		} {
+			t.Run(tc.label, func(t *testing.T) {
+				query := cases["condition-boundary/scan/"+tc.label]
+				stmt := spanner.Statement{
+					SQL:    withOptimizerVersionStatementHint(query.SQL, latestOptimizerVersion),
+					Params: map[string]interface{}{"note": spanner.NullString{}},
+				}
+				iter := clients.Client.Single().Query(t.Context(), stmt)
+				defer iter.Stop()
+				var ids []int64
+				if err := iter.Do(func(row *spanner.Row) error {
+					var id int64
+					if err := row.Columns(&id); err != nil {
+						return err
+					}
+					ids = append(ids, id)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(ids, tc.want) {
+					t.Fatalf("returned Ids = %v, want %v", ids, tc.want)
+				}
+			})
+		}
+	})
 }
 
 func conditionExpressions(plan *spannerpb.QueryPlan, parentName, linkType string) []string {

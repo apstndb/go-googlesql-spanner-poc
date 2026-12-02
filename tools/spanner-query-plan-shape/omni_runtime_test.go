@@ -47,11 +47,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// selectedOmniR5 identifies the explicit r5 test profile, not an observation
-// of an arbitrary attached endpoint's engine version.
-func selectedOmniR5() bool {
+// Compare the selected test image tag; attached endpoints do not report their version here.
+func selectedOmniR52OrR6() bool {
 	reference, _, _ := strings.Cut(planProbeOmniImage, "@")
-	return strings.HasSuffix(reference, ":2026.r5.1")
+	return strings.HasSuffix(reference, ":2026.r5.2") || strings.HasSuffix(reference, ":2026.r6")
 }
 
 func openOmniClients(t *testing.T, ddls []string, options ...spanemuboost.Option) *spanemuboost.Clients {

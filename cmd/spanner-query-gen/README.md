@@ -58,6 +58,7 @@ five-module layout.
 | Configure catalogs and emitted Go | [Minimal Config](#minimal-config) |
 | Analyze and explicitly measure mutation counts | [Runnable mutation-count workflow](#runnable-mutation-count-workflow) |
 | Choose among finite SQL variants | [Closed SQL choices](#closed-sql-choices) |
+| Compare seekable key sizes | [Compare seekable key sizes](#compare-seekable-key-sizes) |
 | Evaluate plan-report contracts | [Plan-report contracts](#plan-report-contracts) |
 | Analyze federated queries | [EXTERNAL_QUERY](#external_query) and [Spanner External Datasets](#spanner-external-datasets) |
 | Generate Mutation API or DML writes | [Writes](#writes) |
@@ -439,7 +440,7 @@ Current `plan-report --help` output:
 ```text
 Usage of spanner-query-gen plan-report:
   -annotate string
-        rendered-plan annotation: seekability
+        rendered annotation: seekability (k/N compares backend width with schema key width; prefix coverage is separate)
   -backend string
         runtime backend: omni (default "omni")
   -backend-image-digest string
@@ -456,6 +457,10 @@ Usage of spanner-query-gen plan-report:
         drop databases created by this command when closing clients; default retains random databases on attached endpoints
   -format string
         spannerplan tree format: current, traditional, or compact (default "current")
+  -index-compare string
+        compare the optimizer choice, base table and declared secondary indexes for a registered SELECT
+  -index-table string
+        table name or alias to vary for --index-compare on a join
   -measure-mutation-counts
         commit explicit one-row scenarios only in command-created fixture databases and check CommitStats against intervals
   -mutation-facts-file string
@@ -474,6 +479,10 @@ Usage of spanner-query-gen plan-report:
         fail when no Spanner query targets are available
   -runtime-targets string
         runtime target registry file for cold starts; default uses pins bundled with this binary
+  -seek-compare string
+        compare SEEKABLE_KEY_SIZE for one registered query name or target ID
+  -seekable-key-sizes string
+        comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)
   -stable
         omit volatile metadata from report output
   -summary
@@ -481,6 +490,67 @@ Usage of spanner-query-gen plan-report:
   -wrap-width int
         maximum rendered plan width; 0 disables wrapping
 ```
+
+## Compare index choices
+
+Run `plan-report --config querygen.yaml --index-compare QueryName` to compare the optimizer choice, `_BASE_TABLE`, and each declared regular secondary index for a registered direct `SELECT` query. For a direct join, add `--index-table alias` to select which joined table input to vary:
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config querygen.yaml --index-compare ListOrders --optimizer-version 9
+```
+
+For example, with a query such as:
+
+```sql
+SELECT OrderId, Region, RecordedAt, Status
+FROM Orders
+WHERE Region = @region AND RecordedAt >= @start AND Status = 'ACTIVE'
+```
+
+each variant requests a structural `PLAN` with the same query parameters and surfaces declared key positions alongside scan-owned `seek_key_predicates`, `leading_equality_prefix`, and scan-local `residual_conditions`, while leaving unavailable key metadata or `unknown` conjunct classifications explicit and keeping rejected index hints visible as error rows alongside successful plans.
+
+Every comparison variant, including `optimizer`, is rendered from the parsed SQL AST with its own per-variant SQL hash, and predicates on an implicit primary-key suffix have no declared index `key_position`.
+
+In JSON and YAML reports, base-table scans can also show report-only `relationship_hint` annotations (`index_back_join_candidate` paired with `source_index_scan` when a correlated primary-key lookup follows a secondary index scan, or `self_join_input` for repeated join inputs). Because `--index-compare` evaluates structural `AnalyzeQuery` `PLAN` shapes rather than data selectivity or execution cost, use `PROFILE` on representative data when you need latency or rows-read measurements (an opt-in `PROFILE` comparison mode remains future work).
+
+## Compare seekable key sizes
+
+Choose a registered Spanner GoogleSQL SELECT with one direct table reference
+and an explicit table `FORCE_INDEX` hint. For example, register
+`SingersInRange` with this SQL:
+
+```sql
+SELECT SingerId, FirstName, LastName
+FROM Singers@{FORCE_INDEX=SingersByFirstLastName}
+WHERE FirstName >= 'A' AND FirstName < 'C'
+  AND LastName >= 'M' AND LastName < 'T'
+  AND SingerId BETWEEN 2 AND 5
+```
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config querygen.yaml --seek-compare SingersInRange \
+  --seekable-key-sizes 0,1,2,3,4 --optimizer-version 9
+```
+
+The comparison always starts with the size omitted while keeping
+`FORCE_INDEX`. It then tests the listed sizes (default `0,1,2,3,4`, allowed
+values `0` through `16`). All variants retain the query's other hints, typed
+plan-report parameter values, and optimizer options. A query name uses its
+canonical SQL shape. To select another registered shape, pass its exact
+`target_id` from an ordinary plan report. The omitted-size row keeps that
+target ID. When using `--contracts` with a comparison, select contracts
+for the reported targets. Contracts for queries outside the comparison
+will be reported as not evaluated.
+
+Markdown includes a table with each requested and reported size, condition
+columns by scan, and the owners of `Split Range` edges. The full plans below
+the table contain the condition expressions. JSON and YAML include a
+`seek_comparison` object per variant with the source target ID, fixed index,
+requested size (`null` for omitted), and any gRPC error code. An error stays
+on the variant that produced it. This uses Omni `AnalyzeQuery` to obtain
+structural plans. Runtime counters and latency require `PROFILE`.
 
 ## Minimal Config
 
@@ -624,11 +694,17 @@ queries. It acquires all optional SQL variants, DML queries configured with
 DML collection is PLAN-only and explicitly rolls back. `row_count` needs no
 result struct; other result modes retain their row-struct requirement.
 
-Reports and CEL expose scan-local `access_paths`, including seek/residual
-expressions, proven column references and catalog key facts. Add
-`--annotate seekability` to render positive range-key metadata as `k/N` without
-changing raw plans or contract inputs. See [Plan Contracts](PLAN_CONTRACTS.md#logical-access-paths-and-predicates)
-for scoped checks, variant IDs and the partial-report boundary.
+Reports and CEL expose scan-local `access_paths` with seek and residual
+expressions, proven local column references, and catalog key facts. Full and
+summary JSON and YAML reports also list each condition's
+`unresolved_references` together with optional `reference_candidates` for
+unique exact scalar output-link matches in the plan. Pass `--annotate seekability` to format positive
+range-key metadata as `k/N` against the effective key width, including
+implicit primary-key columns on regular secondary indexes. This `k/N`
+annotation compares widths and does not prove prefix coverage, so a full-width
+value such as `2/2` can appear when only one scan-local key column is proven.
+See [Plan Contracts](PLAN_CONTRACTS.md#logical-access-paths-and-predicates)
+for scoped checks, variant IDs, and the partial-report boundary.
 
 `plan-report` uses the same Omni plan source for review artifacts. It also
 attaches to `SPANEMUBOOST_ENDPOINT_FILE` or `SPANEMUBOOST_OMNI_URI` when set:

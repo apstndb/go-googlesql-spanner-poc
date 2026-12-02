@@ -56,24 +56,30 @@ mise run verify-containers
 for the descriptive tags and platform-specific OCI manifest digests used by
 Emulator and Omni tests. Container check commands compare live catalog surfaces
 with retained evidence and emit compact JSON; they do not create new captures.
-The two Omni plan suites share one runtime in `verify-containers`, avoiding a
-second cold container startup.
+The Omni integration suites share one runtime in `verify-containers`.
 
-The current defaults are Emulator `1.5.59` and Omni `2026.r4-lts.2`. The
-three container-consuming modules use spanemuboost `v0.4.10`, whose
-Omni startup support remains experimental. Omni `2026.r5.1` is an explicitly
-selectable alternative in the same registry, with its own platform digests:
+The current defaults are Emulator `1.5.59` and Omni `2026.r4-lts.3`. The
+three container-consuming modules use spanemuboost `v0.4.12`, whose
+Omni startup support remains experimental. The registry also pins Omni
+`2026.r5.2` and `2026.r6` by platform. Select a version with one of these tasks:
 
 ```sh
 mise run verify-omni-integration
 mise run verify-omni-r5-integration
-# Equivalent explicit selection from the tools module:
-go run ./omni-integration-runner --repo-root .. --omni-version 2026.r5.1
+mise run verify-omni-r6-integration
+# Equivalent r6 selection from the tools module:
+go run ./omni-integration-runner --repo-root .. --omni-version 2026.r6
 ```
 
-Selecting the alternative does not change the default. Unknown version names
+The unqualified task always selects the default. Unknown version names
 fail before a container is started. Each report records the selected tagged
 manifest reference; an available image tag alone is not runtime verification.
+
+On Linux arm64, LTS.3 passed all three suites. On r5.2 and r6, query
+generation and schema reconstruction passed, but all 18 remote-function PLAN
+requests returned `Internal` (two inputs, optimizer versions 1–9). The
+[three-image comparison](knowledge/research/runtime-verification/omni-r6-integration-20261202.md)
+includes the SQL and test commands.
 
 These are the checked-in selections, not a live release-discovery result.
 `verify-managed` requires `TEST_REAL_SPANNER_DATABASE` and configured credentials;

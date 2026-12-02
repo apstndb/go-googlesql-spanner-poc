@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/apstndb/spanalyzer/plancontract"
 	"github.com/apstndb/spanemuboost"
 	"github.com/apstndb/spannerplan/plantree/reference"
+	"github.com/goccy/go-yaml"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -184,10 +186,142 @@ func TestSeekabilityRenderingLeavesOriginalPlanUntouched(t *testing.T) {
 		{Index: 1, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Scan", Metadata: mustStructPB(t, map[string]interface{}{"scan_type": "TableScan", "scan_target": "T"})},
 	}}
 	before := proto.Clone(plan)
-	paths := plancontract.NormalizeAccessPaths(plan, []plancontract.ScanTarget{{Name: "T", Kind: "table", BaseTable: "T", KeyColumns: []string{"Id", "SubId"}}})
+	paths := planReportAccessPaths(plan, []plancontract.ScanTarget{{Name: "T", Kind: "table", BaseTable: "T", KeyColumns: []string{"Id", "SubId"}}})
 	text, err := renderPlanReportTree(plan, paths, planReportOptions{AnnotateSeekability: true, Format: reference.FormatCurrent, RenderMode: reference.RenderModePlan})
 	if err != nil || !strings.Contains(text, "1/2") || !proto.Equal(before, plan) {
 		t.Fatalf("rendered %q, error %v, mutated %t", text, err, !proto.Equal(before, plan))
+	}
+}
+
+func TestPlanReportPreservesUnresolvedConditionReferences(t *testing.T) {
+	scalar := func(index int32, kind, description string, children ...int32) *spannerpb.PlanNode {
+		n := &spannerpb.PlanNode{
+			Index: index, Kind: spannerpb.PlanNode_SCALAR, DisplayName: kind,
+			ShortRepresentation: &spannerpb.PlanNode_ShortRepresentation{Description: description},
+		}
+		for _, child := range children {
+			n.ChildLinks = append(n.ChildLinks, &spannerpb.PlanNode_ChildLink{ChildIndex: child})
+		}
+		return n
+	}
+	plan := &spannerpb.QueryPlan{PlanNodes: []*spannerpb.PlanNode{
+		{Index: 0, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Cross Apply",
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 12}, {ChildIndex: 14, Type: "Map"}}},
+		{Index: 1, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Scan",
+			Metadata: mustStructPB(t, map[string]interface{}{"scan_type": "TableScan", "scan_target": "Items"}),
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{
+				{ChildIndex: 2, Variable: "Shard"}, {ChildIndex: 3, Variable: "Code_1"}, {ChildIndex: 5, Type: "Seek Condition"},
+			}},
+		scalar(2, "Reference", "Shard"),
+		scalar(3, "Reference", "Code"),
+		scalar(4, "Function", "($Code_1 = $batched_Code')", 6, 7),
+		scalar(5, "Function", "($Shard = @shard) AND ($batched_Code' != '$literal')", 8, 9, 7, 10, 11),
+		scalar(6, "Reference", "$Code_1"),
+		scalar(7, "Reference", "$batched_Code'"),
+		scalar(8, "Reference", "$Shard"),
+		scalar(9, "Parameter", "@shard"),
+		scalar(10, "Constant", "'$literal'"),
+		scalar(11, "Reference", "$batched_Code'"),
+		{Index: 12, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Compute",
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 13, Variable: "batched_Code'"}}},
+		scalar(13, "Constant", "'BC'"),
+		{Index: 14, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Filter Scan",
+			Metadata:   mustStructPB(t, map[string]interface{}{"seekable_key_size": "2"}),
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 1}, {ChildIndex: 4, Type: "Residual Condition"}}},
+	}}
+	before := proto.Clone(plan)
+	paths := planReportAccessPaths(plan, []plancontract.ScanTarget{{
+		Name: "Items", Kind: "table", KeyColumns: []string{"Shard", "ItemId"},
+	}})
+	path := paths[0]
+	want := []planReportReferenceCandidate{{Reference: "$batched_Code'", OperatorIndex: 12, Operator: "Compute", ChildIndex: 13}}
+	if !slices.Equal(path.SeekConditions[0].ReferenceCandidates, want) || !slices.Equal(path.ResidualConditions[0].ReferenceCandidates, want) {
+		t.Fatalf("reference candidates = %+v / %+v", path.SeekConditions[0].ReferenceCandidates, path.ResidualConditions[0].ReferenceCandidates)
+	}
+	if !slices.Equal(path.SeekColumns, []string{"Shard"}) || !slices.Equal(path.ResidualColumns, []string{"Code"}) ||
+		!slices.Equal(path.SeekConditions[0].UnresolvedReferences, []string{"$batched_Code'"}) ||
+		!slices.Equal(path.ResidualConditions[0].UnresolvedReferences, []string{"$batched_Code'"}) {
+		t.Fatalf("access path = %+v", path)
+	}
+	report := planReport{Queries: []planReportQuery{{Name: "BatchVariable", Status: "ok", AccessPaths: paths}}}
+	for _, payload := range []interface{}{report, summarizePlanReport(report)} {
+		for _, encode := range []func(interface{}) ([]byte, error){json.Marshal, yaml.Marshal} {
+			data, err := encode(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded struct {
+				Queries []struct {
+					AccessPaths []planReportAccessPath `yaml:"access_paths"`
+				} `yaml:"queries"`
+			}
+			if err := yaml.Unmarshal(data, &decoded); err != nil {
+				t.Fatalf("decode report: %v\n%s", err, data)
+			}
+			got := decoded.Queries[0].AccessPaths[0]
+			if !slices.Equal(got.SeekConditions[0].UnresolvedReferences, path.SeekConditions[0].UnresolvedReferences) ||
+				!slices.Equal(got.SeekConditions[0].ReferenceCandidates, want) ||
+				!slices.Equal(got.ResidualConditions[0].Columns, []string{"Code"}) ||
+				got.TimestampConditions == nil || got.SearchConditions == nil {
+				t.Fatalf("encoded report lost condition evidence: %s", data)
+			}
+		}
+	}
+	contract, err := json.Marshal(planContractReport(report))
+	if err != nil || strings.Contains(string(contract), "unresolved_references") || strings.Contains(string(contract), "reference_candidates") ||
+		!strings.Contains(string(contract), "seek_conditions") {
+		t.Fatalf("contract projection = %s, error = %v", contract, err)
+	}
+	rendered, err := renderPlanReportTree(plan, paths, planReportOptions{
+		AnnotateSeekability: true, Format: reference.FormatCurrent, RenderMode: reference.RenderModePlan,
+	})
+	if err != nil || !strings.Contains(rendered, "2/2") || !proto.Equal(plan, before) {
+		t.Fatalf("width display = %q, error = %v, raw plan unchanged = %t", rendered, err, proto.Equal(plan, before))
+	}
+
+	for _, tc := range []struct {
+		name           string
+		edit           func(*spannerpb.QueryPlan)
+		wantCandidates []planReportReferenceCandidate
+	}{
+		{"reordered nodes", func(plan *spannerpb.QueryPlan) {
+			slices.Reverse(plan.PlanNodes)
+		}, want},
+		{"duplicate output name", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[14].ChildLinks = append(plan.PlanNodes[14].ChildLinks,
+				&spannerpb.PlanNode_ChildLink{ChildIndex: 13, Variable: "batched_Code'"})
+		}, nil},
+		{"different suffix", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[12].ChildLinks[0].Variable = "batched_Code"
+		}, nil},
+		{"structure field only", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[12].ChildLinks[0].Variable = "batched_Code'.Field"
+		}, nil},
+		{"missing child", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[12].ChildLinks[0].ChildIndex = 99
+		}, nil},
+		{"named subquery in condition", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[5].ShortRepresentation.Subqueries = map[string]int32{"batched_Code'": 13}
+		}, nil},
+		{"named subquery outside condition", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[4].ShortRepresentation.Subqueries = map[string]int32{"batched_Code'": 13}
+		}, want},
+		{"nested subquery reuses reference", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[5].ChildLinks = append(plan.PlanNodes[5].ChildLinks,
+				&spannerpb.PlanNode_ChildLink{ChildIndex: 15})
+			plan.PlanNodes = append(plan.PlanNodes, scalar(15, "Scalar Subquery", "$sv_1", 12, 7))
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := proto.CloneOf(plan)
+			tc.edit(changed)
+			seek := planReportAccessPaths(changed, nil)[0].SeekConditions[0]
+			if !slices.Equal(seek.ReferenceCandidates, tc.wantCandidates) ||
+				!slices.Equal(seek.UnresolvedReferences, []string{"$batched_Code'"}) ||
+				!slices.Equal(seek.Columns, []string{"Shard"}) {
+				t.Fatalf("seek condition = %+v", seek)
+			}
+		})
 	}
 }
 
@@ -195,5 +329,160 @@ func TestPlanReportRejectsUnsupportedProtoParameters(t *testing.T) {
 	_, err := planReportParamValue(&spanalyzer.TypeSpec{Code: spannerpb.TypeCode_PROTO, ProtoTypeFQN: "example.Message"})
 	if err == nil {
 		t.Fatal("unsupported PROTO parameter must fail explicitly")
+	}
+}
+
+type seekabilityPlanAnalyzer struct {
+	plan *spannerpb.QueryPlan
+}
+
+func (a seekabilityPlanAnalyzer) AnalyzePlan(context.Context, spanner.Statement, bool) (*spannerpb.QueryPlan, error) {
+	return a.plan, nil
+}
+
+func (a seekabilityPlanAnalyzer) Close() error { return nil }
+
+type seekabilityIndexObserver struct {
+	seekabilityPlanAnalyzer
+}
+
+func (a seekabilityIndexObserver) ObserveIndexes(context.Context) ([]spanalyzer.MutationCountIndexObservation, error) {
+	return []spanalyzer.MutationCountIndexObservation{
+		{Name: "SingersByFirstLastName", Table: "Singers", Type: "INDEX", State: "READ_WRITE", Columns: []string{"FirstName", "LastName"}},
+	}, nil
+}
+
+func TestPlanReportSeekabilityUsesEffectiveSecondaryKey(t *testing.T) {
+	config, dir, opts := feedbackReportFixture(t)
+	ddl := `CREATE TABLE Singers (SingerId INT64 NOT NULL, FirstName STRING(64), LastName STRING(64)) PRIMARY KEY (SingerId);
+CREATE INDEX SingersByFirstLastName ON Singers (FirstName, LastName);`
+	if err := os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(ddl), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts.AnnotateSeekability = true
+	model := &querygen.QueryCodegenPlan{Queries: []querygen.QueryCodegenPlanQuery{
+		{Name: "Range", Catalog: "good", Kind: "sql", SQL: "SELECT SingerId FROM Singers@{FORCE_INDEX=SingersByFirstLastName, SEEKABLE_KEY_SIZE=3} WHERE SingerId BETWEEN 2 AND 5"},
+	}}
+	plan := &spannerpb.QueryPlan{PlanNodes: []*spannerpb.PlanNode{
+		{Index: 0, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Filter Scan",
+			Metadata:   mustStructPB(t, map[string]interface{}{"seekable_key_size": "3"}),
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 1}}},
+		{Index: 1, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Scan",
+			Metadata:   mustStructPB(t, map[string]interface{}{"scan_type": "IndexScan", "scan_target": "SingersByFirstLastName"}),
+			ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 2, Type: "Seek Condition"}}},
+		{Index: 2, Kind: spannerpb.PlanNode_SCALAR, DisplayName: "Function",
+			ShortRepresentation: &spannerpb.PlanNode_ShortRepresentation{Description: "($SingerId >= 2 AND $SingerId <= 5)"}},
+	}}
+	before := proto.Clone(plan)
+	analyzer := seekabilityPlanAnalyzer{plan: plan}
+	for _, tc := range []struct {
+		origin   string
+		analyzer planReportAnalyzer
+	}{
+		{origin: "ddl", analyzer: analyzer},
+		{origin: "observed_snapshot", analyzer: seekabilityIndexObserver{analyzer}},
+	} {
+		t.Run(tc.origin, func(t *testing.T) {
+			open := func(context.Context, spanemuboost.RuntimeHandle, querygen.QueryCodegenSchema, string, *spanalyzer.ProtoDescriptorSet, planReportOptimizer) (planReportAnalyzer, error) {
+				return tc.analyzer, nil
+			}
+			report, err := buildPlanReportWithAnalyzer(t.Context(), config, model, dir, opts, nil, open)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := report.Queries[0]
+			if q.Status != "ok" || len(q.AccessPaths) != 1 || !strings.Contains(q.Plan, "3/3") || !strings.Contains(q.Plan, "Seek Condition") {
+				t.Fatalf("seekability report = %#v", q)
+			}
+			path := q.AccessPaths[0]
+			if path.IndexOrigin != tc.origin || path.DeclaredKeyCount == nil || *path.DeclaredKeyCount != 2 ||
+				!slices.Equal(path.KeyColumns, []string{"FirstName", "LastName"}) ||
+				path.EffectiveKeyCount == nil || *path.EffectiveKeyCount != 3 ||
+				!slices.Equal(path.EffectiveKeyColumns, []string{"FirstName", "LastName", "SingerId"}) ||
+				path.SeekableKeySize != "3" || !path.HasSeekCondition || !proto.Equal(before, plan) {
+				t.Fatalf("access path = %#v", path)
+			}
+			if got := planContractReport(report).Queries[0].AccessPaths[0]; !slices.Equal(got.KeyColumns, path.KeyColumns) || got.SeekableKeySize != "3" {
+				t.Fatalf("contract path = %#v", got)
+			}
+			for _, encode := range []func(interface{}) ([]byte, error){json.Marshal, yaml.Marshal} {
+				for _, payload := range []interface{}{q, summarizePlanReport(report).Queries[0]} {
+					data, err := encode(payload)
+					if err != nil || !strings.Contains(string(data), "effective_key_count") ||
+						!strings.Contains(string(data), "effective_key_columns") || !strings.Contains(string(data), "SingerId") ||
+						!strings.Contains(string(data), "declared_key_count") || strings.Contains(string(data), "accesspath:") {
+						t.Fatalf("serialized access path = %s, %v", data, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestPlanReportEffectiveKeyUsesOnlyUnambiguousRegularIndexFacts(t *testing.T) {
+	managed := true
+	index := plancontract.AccessPath{ScanTargetKind: "secondary_index", BaseTable: "app.Events", KeyColumns: []string{"Region", "Sequence"}}
+	declared := int64(len(index.KeyColumns))
+	index.DeclaredKeyCount = &declared
+	primaryKeys := map[string][]string{"app.events": {"sequence", "EventId"}}
+	if got := planReportEffectiveKey(index, primaryKeys); !slices.Equal(got, []string{"Region", "Sequence", "EventId"}) {
+		t.Fatalf("effective key = %v", got)
+	}
+	if got := planReportEffectiveKey(index, nil); got != nil {
+		t.Fatalf("unresolved base key = %v", got)
+	}
+	index.Managed = &managed
+	if got := planReportEffectiveKey(index, primaryKeys); got != nil {
+		t.Fatalf("managed index has an inferred key: %v", got)
+	}
+}
+
+func TestPlanReportSeekabilityPreservesZeroAndSplitRangeOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		seek bool
+		full bool
+	}{
+		{name: "zero with residual and split range", raw: "0", full: true},
+		{name: "zero with seek", raw: "0", seek: true},
+		{name: "metadata absent", full: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := &spannerpb.PlanNode{Index: 1, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Filter Scan", ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 2}}}
+			scan := &spannerpb.PlanNode{Index: 2, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Scan",
+				Metadata: mustStructPB(t, map[string]interface{}{"scan_type": "TableScan", "scan_target": "T", "Full scan": tc.full})}
+			root := &spannerpb.PlanNode{Index: 0, Kind: spannerpb.PlanNode_RELATIONAL, DisplayName: "Distributed Union", ChildLinks: []*spannerpb.PlanNode_ChildLink{{ChildIndex: 1}, {ChildIndex: 3, Type: "Split Range"}}}
+			if tc.raw != "" {
+				filter.Metadata = mustStructPB(t, map[string]interface{}{"seekable_key_size": tc.raw})
+			}
+			if tc.seek {
+				scan.ChildLinks = append(scan.ChildLinks, &spannerpb.PlanNode_ChildLink{ChildIndex: 4, Type: "Seek Condition"})
+			} else {
+				filter.ChildLinks = append(filter.ChildLinks, &spannerpb.PlanNode_ChildLink{ChildIndex: 4, Type: "Residual Condition"})
+			}
+			plan := &spannerpb.QueryPlan{PlanNodes: []*spannerpb.PlanNode{
+				root, filter, scan,
+				{Index: 3, Kind: spannerpb.PlanNode_SCALAR, DisplayName: "Function", ShortRepresentation: &spannerpb.PlanNode_ShortRepresentation{Description: "$Id >= 1"}},
+				{Index: 4, Kind: spannerpb.PlanNode_SCALAR, DisplayName: "Function", ShortRepresentation: &spannerpb.PlanNode_ShortRepresentation{Description: "$Id = 2"}},
+			}}
+			paths := planReportAccessPaths(plan, []plancontract.ScanTarget{{Name: "T", Kind: "table", KeyColumns: []string{"Id"}}})
+			path := paths[0]
+			if path.SeekableKeySize != tc.raw || path.RangeSeekableKeySize != nil || path.HasSeekCondition != tc.seek ||
+				path.HasResidualCondition == tc.seek || path.FullScan != tc.full {
+				t.Fatalf("scan conditions and metadata = %#v", path)
+			}
+			got, err := renderPlanReportTree(plan, paths, planReportOptions{AnnotateSeekability: true, Format: reference.FormatCurrent, RenderMode: reference.RenderModePlan})
+			if err != nil || !strings.Contains(got, "Split Range: $Id >= 1") || strings.Contains(got, "0/1") ||
+				strings.Contains(got, "seekable_key_size: 0") != (tc.raw != "") {
+				t.Fatalf("rendered = %s, %v", got, err)
+			}
+			split := func(edge planReportOperatorEdge) bool {
+				return edge.Type == "Split Range" && edge.ParentIndex == 0 && edge.ChildIndex == 3 && edge.Expression == "$Id >= 1"
+			}
+			if !slices.ContainsFunc(planReportOperatorEdges(plan), split) {
+				t.Fatal("Split Range is missing from its distribution operator")
+			}
+		})
 	}
 }

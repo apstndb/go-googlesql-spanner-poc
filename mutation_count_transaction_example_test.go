@@ -49,6 +49,6 @@ CREATE TABLE Events(Shard INT64 NOT NULL,Id INT64 NOT NULL,Note STRING(MAX)) PRI
 	fmt.Println(r.Effective.Lower, *r.Effective.Upper)
 	fmt.Println(r.OldRows.Statements[0].Count.Lower, r.OldRows.BufferedCommit.Count.Lower)
 	// Output:
-	// 0 5
+	// 5 5
 	// 3 2
 }

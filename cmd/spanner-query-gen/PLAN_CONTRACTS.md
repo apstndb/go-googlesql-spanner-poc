@@ -904,7 +904,15 @@ metadata from DDL declarations and inferred FK associations. The same reconciled
 index catalog feeds mutation accounting. Generated index names come from metadata;
 constraint selectors require a unique managed-key prefix and retain their inferred
 status. Ambiguous target aliases keep unknown facts. Missing facts are empty or
-null. Counts exclude implicit base-table primary-key suffixes.
+null.
+
+The JSON and YAML report fields `effective_key_columns` and
+`effective_key_count` describe the scan key derived from the schema. For a
+regular secondary index with a known base primary key, they include primary-key
+columns absent from the index key, in primary-key order. For a base table they describe its primary key. An unresolved target or
+missing key metadata results in an empty list and a null count. Managed indexes
+also leave these effective fields unknown. CEL continues to use the shared
+normalized fields, including `key_columns` and `declared_key_count`.
 
 `has_seek_condition`, `has_residual_condition`, `has_timestamp_condition` and
 `has_search_condition` come from typed child links. Their corresponding
@@ -914,6 +922,59 @@ null. Counts exclude implicit base-table primary-key suffixes.
 the owning scan's bindings, so a foreign join variable or a string literal is
 not guessed to be a local column. Empty column evidence does not prove that a
 predicate has no columns when a binding is unavailable.
+
+In CEL, `p.seek_key_predicates` splits structurally verified top-level `AND` conjunctions of scan-owned `Seek Condition` roots ordered by zero-based `key_position` over `key_columns`, with non-key or unresolved conjuncts ordered last (`key_position: null`). Predicate kinds distinguish `equality` (`=` and `IS_NOT_DISTINCT_FROM`), `range`, `in_list`, `prefix`, `null_point` (`ISNULL`), `not_null` (`ISNOTNULL` / `IS NOT NULL`), reference-free parameter or constant `guard` checks, and `unknown` conjuncts (including unresolved outer references).
+
+`p.leading_equality_prefix` counts consecutive declared keys starting at position zero constrained by `equality`; for an index on `(Region, RecordedAt)`, `Region = @region AND RecordedAt >= @start` yields `1`, while reversing equality and range yields `0`. `guard` checks neither extend nor end the equality prefix, and `null_point` does not count as equality. Incomplete scan conditions, unavailable key metadata, or any `unknown` conjunct leave `p.leading_equality_prefix` `null`.
+
+Both `Search Predicate` and `Search Condition` child links populate `has_search_condition` and `search_conditions`. A larger prefix or key width describes structural `PLAN` predicate placement only and does not by itself guarantee fewer rows read or lower latency.
+
+In direct single-`SELECT` JSON and YAML reports, base-table scans can include a report-only `relationship_hint`. When a full primary-key seek on a base table traces its unresolved seek references uniquely back to a secondary-index scan on the same base table, the base scan reports `index_back_join_candidate` paired with `source_index_scan`. When a table appears more than once in the direct SQL join, its base-table scans report `self_join_input`. Both `relationship_hint` and `source_index_scan` are report diagnostics only and are not exposed to CEL contracts.
+
+Full and summary JSON and YAML reports include an optional
+`unresolved_references` list on each scan condition. This lexically sorted,
+deduplicated list records typed backend `Reference` symbols that lack a
+recognized column binding on the owning scan. Parameters and literals never
+appear in this list.
+
+Each condition can also include an optional `reference_candidates` array,
+sorted by `reference`. Each candidate name also appears in
+`unresolved_references`. An entry appears when stripping a single leading `$`
+from the `Reference` symbol matches a unique exact `ChildLink` variable name
+across the plan with an existing scalar child node. Lookup preserves exact
+case, punctuation, and suffixes, and the entry retains the original
+`reference` string.
+
+Each candidate records `operator` and raw `PlanNode` indices in
+`operator_index` and `child_index`. Entries also include optional `link_type`
+from that output link's own raw type and optional `scan_target` from the
+candidate operator's metadata, which preserves target context in summary
+reports that omit the operator tree.
+
+Missing matches, duplicate bindings on distinct links, absent or non-scalar
+child nodes, and conflicting expression-local subquery mappings omit the
+candidate entry and leave the symbol in `unresolved_references`. The candidate
+lookup also skips references inside nested scalar or array subqueries. A
+whole-structure reference requires its own named output link.
+
+In a hash join, a Probe-side residual condition can report `K` in `columns`
+and `"$existence_filter"` in `unresolved_references` alongside a candidate
+naming the Build-side `BloomFilterBuild` operator. The join connects
+`BloomFilterBuild` through a `Build` link, and `BloomFilterBuild`'s own output
+link carries no `link_type`. The captured plan produces the following entry.
+
+```yaml
+reference_candidates:
+  - reference: "$existence_filter"
+    operator_index: 2
+    operator: BloomFilterBuild
+    child_index: 9
+```
+
+An entry identifies a named output link in the captured plan. Establishing
+table-column lineage or runtime evaluation order requires following the value
+through its operators. `reference_candidates` is report-only and leaves
+confirmed scan-local columns, CEL contract inputs, and the raw plan unchanged.
 
 `seek_columns`, `residual_columns`, and each condition's `columns` are
 duplicate-free sets serialized in lexicographic order. `key_columns` preserves
@@ -929,6 +990,16 @@ range bounds, scan direction, or their runtime selectivity.
 positive integer or null. In particular, zero never means "no seek": an equality
 prefix with a later key left residual can also report zero. Use typed condition
 signals and column evidence to prove that the required predicates participate.
+The reported size can differ from the number of proven scan-local columns.
+For example, both batched and unbatched Apply plans on the key
+`(Shard, Owner, Id)` reported size `3` with `[Owner, Shard]` in
+`seek_columns`. The inner `$Owner_1` reference supplied `Owner`. A separate
+comparison with `$batched_Owner` in the batched plan used the outer input
+and supplied no additional scan-local column. Inspect the condition
+expression and its bindings when a column appears to be missing.
+A `Split Range` remains under its distribution operator in the rendered
+plan and appears as a typed `operator_edges` entry in a full JSON or YAML
+report. It can coexist with `full_scan: true` on a child scan.
 Backend expression spellings remain optimizer/version sensitive; prefer column
 and topology checks over whole-expression text equality when possible.
 
@@ -962,16 +1033,25 @@ separate Filter operator. A whole-query `no_full_scan` contract is unsuitable
 when a different, intentionally small table is fully scanned.
 
 The access-path compatibility marker is
-`normalization.access_paths_version: v1alpha.2`. Operator and child-edge
+`normalization.access_paths_version: v1alpha.3`. Operator and child-edge
 `expression` fields also preserve the backend short descriptions. Expressions
 participate in `operator_tree_sha256`, whose input revision is now `v1alpha.4`.
 ANN root/leaf components retain their backend scan kinds; logical ANN coalescing
 and search/vector catalog enrichment remain follow-up work. A centroid scan's
 full-scan flag must not be interpreted as a full scan of application base rows.
 
-`--annotate seekability` enriches the rendered metadata with `k/N` on a private
-plan copy. It does not change CEL inputs, raw metadata or digests. Zero, unknown
-key counts and k greater than the declared key count retain their raw values.
+`--annotate seekability` formats positive range-key metadata as `k/N` on a
+private copy of the plan. `k` is the backend's reported seekable width and `N`
+is the schema-derived effective key width, including implicit primary-key
+columns on regular secondary indexes. `k/N` compares widths and does not
+guarantee a constrained key prefix. Even `k == N` can appear in a skip scan
+that leaves a leading key column unconstrained. Check `seek_columns` and each
+condition's columns to confirm which scan-local columns participate.
+
+Raw plan metadata, CEL inputs, and digests keep their original values. Zero
+values, unknown effective key widths, and `k` values greater than `N` keep
+their raw metadata strings, and absent metadata stays absent.
+
 The annotation uses the pinned stock renderer and needs no external workspace
 replacement.
 

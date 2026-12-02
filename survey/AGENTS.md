@@ -125,7 +125,7 @@ observation is deliberately retained.
   reports relative-order drift, and distinguishes registry-known columns absent
   from a successful target capture from unknown advertised metadata. Missing or
   failed capture data is not an observed absence.
-  The private descriptor extractor derives the complete 53-table / 632-column
+  The private descriptor extractor derives the complete 53-table / 638-column
   structural type surface from the decoder structs. Its canonical renderer keeps pointer
   nullability as decoder evidence only and compares all advertised raw types
   without parsing nested `SPANNER_TYPE` strings.
@@ -135,7 +135,7 @@ observation is deliberately retained.
   It emits the prerelease JSON contract defined under `schemas/`, performs no
   Git lookup or live probe, and fails closed unless every required target has a
   complete agreeing observation. The selected common projection remains 50/539;
-  current managed captures are 52/624 with eight known-absent entries. The
+  the November 30 managed capture is 52/630 with eight known-absent entries. The
   superset registers both batch-operation tables and lock/split distributions. `cmd/spanner-sys-export` is the corresponding
   explicit-commit CLI. The parent analyzer pins its bytes without importing
   producer packages into the root module.
@@ -158,16 +158,17 @@ observation is deliberately retained.
   External references remain allowed for partial-schema exports. The exporter
   is not a general migration planner and does not validate missing external
   objects or reconstruct dependencies hidden in opaque remote function bodies.
-  Expression indexes are loaded from `INDEX_COLUMNS.EXPRESSION`, but memefish
-  v0.8.1 cannot represent expression keys. Reconstruction therefore fails
-  closed instead of emitting the service's internal `_ExpressionIndex_*`
-  column name as user DDL.
+  Expression indexes are loaded from `INDEX_COLUMNS.EXPRESSION`. Although
+  memefish v0.9.0 can parse expression keys, both conversion directions report
+  unsupported expression keys. This preserves the existing reconstruction
+  boundary and prevents emitting a service-internal `_ExpressionIndex_*` name.
 
 ## Architectural notes that aren't obvious from the code
 
-- **Dependency: memefish v0.8.1.** The module pins `v0.8.1`. This version adds
-  `ColumnDef.PlacementKey`, `PrivilegeOnSequence`, and
-  `PrivilegeOnAllSequencesInSchema`. Several earlier types changed shape from
+- **Dependency: memefish v0.9.0.** `ast.IndexKey` has mutually exclusive
+  `Name` and `Expr` fields. Earlier releases added `ColumnDef.PlacementKey`,
+  `PrivilegeOnSequence`, and `PrivilegeOnAllSequencesInSchema`.
+  Several earlier types changed shape from
   v0.6.2/v0.7.0:
   `CreateSearchIndex.Name`/`TableName`, `PrivilegeOnTable.Names`,
   `SelectPrivilegeOnChangeStream.Names` are now `*ast.Path` / `[]*ast.Path` (was
@@ -229,9 +230,14 @@ observation is deliberately retained.
   `ToDDLStatements` never silently drops a grant or dequalifies an object.
   Consult `UNSUPPORTED_DDL.md` before adding a new family.
 
-- **No `CREATE PROCEDURE` in Spanner.** Stored procedures don't exist;
-  `INFORMATION_SCHEMA.ROUTINES` only stores SQL UDFs and remote UDFs, both modeled as
-  `ast.CreateFunction`.
+- **Routine reconstruction.** Spanner has no user-defined `CREATE PROCEDURE`.
+  `toFunctionsDDL` considers user-schema `FUNCTION` rows when reconstructing
+  SQL and remote UDFs.
+  Managed GoogleSQL also lists generated change-stream `READ_<stream>` and
+  queue `RECEIVE_<queue>` and `RENEWLEASE_<queue>` routines as
+  `TABLE FUNCTION`. These functions belong to their owning objects. The exporter
+  rejects queue DDL until it can reconstruct it. See the
+  [managed catalog observation](../knowledge/research/runtime-verification/managed-spanner-queues-20260918.md).
 
 - **Target evidence.** Redacted retained observations live under
   `infoschem/evidence/`: managed captures are timestamp-primary, while Omni and

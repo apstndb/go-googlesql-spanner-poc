@@ -1,8 +1,8 @@
 ---
 type: Research Note
 title: Mixed mutation-count upper bounds for disjoint primary keys
-description: A conservative same-table key proof, alternatives considered, runnable regressions and pinned Omni and Emulator mixed-transaction observations.
-tags: [spanner, mutation-count, dml, primary-key, omni, emulator, bounds]
+description: Disjoint primary-key bounds and indexed mixed-transaction measurements on managed Spanner, Omni, and Emulator.
+tags: [spanner, mutation-count, dml, primary-key, managed, omni, emulator, bounds]
 status: draft
 sources:
   - id: execution-order
@@ -29,6 +29,9 @@ sources:
   - id: observations
     resource: evidence/mixed-disjoint-keys-20261112/observations.json
     title: Compact dated counts, bounds, runtime identities and bootstrap failure
+  - id: indexed-observations
+    resource: evidence/mixed-indexed-mutations-20261201/observations.json
+    title: Indexed DML and Mutation inputs and paired CommitStats from managed Spanner and Omni
 ---
 
 # Mixed mutation-count upper bounds for disjoint primary keys
@@ -36,10 +39,10 @@ sources:
 The feedback was checked against the implementation derived from main
 `439bddbb9fa99b0df1d4f2c39e62c6c5e2175f17`. Its original `c38773c` example
 still lost both the buffered upper bound and the combined upper bound solely
-because the two stages targeted the same table. The root library and analyzer
-CLI now preserve the component upper sum when every related table passes a
-complete disjoint-key proof. This remains a conditional experimental bound,
-not an exact-count or quota-gate guarantee.
+because the two stages targeted the same table. The November 12 model retained
+the component upper sum when every related table passed a complete disjoint-key
+proof. See [Current model](#current-model) for when the analyzer can also retain
+the exact sum.
 
 ## Alternatives and scope
 
@@ -50,11 +53,10 @@ not an exact-count or quota-gate guarantee.
 | Prove complete key disjointness on isolated ordinary tables | Addresses the supplied example without interpreting general SQL | Selected; unknown keys and schema relationships retain the original fallback |
 | Propagate old rows or execute predicates locally | Could cover expressions, parameters, ranges and cascades | Requires a substantially broader execution/state model; deferred |
 
-For the selected case, the total is `[0, sum(component uppers)]`. The DML
-statement and buffered-commit intervals and quota boundaries remain separate.
-No exact additivity or lower-bound improvement is inferred. An unknown or
-overflowing component upper remains unknown. A whole-transaction observation
-can still narrow only the total.
+The November 12 model reported `[0, sum(component uppers)]` for the selected
+case. The DML statement and buffered-commit intervals and quota boundaries
+remain separate. An unknown or overflowing component upper remains unknown.
+A whole-transaction observation can narrow only the total.
 
 The proof accepts literal INSERT keys, single full-key Mutation deletes,
 ordinary explicit write keys, and mandatory unqualified `column = literal`
@@ -87,10 +89,68 @@ go run ./cmd/spanner-analyzer --mode mutation_count \
 
 The fixture updates `Events(Shard=1, Id=2)` and inserts `(1,3)` with only its
 two primary-key columns. One affected DML row and its old Note are explicit
-assertions. The DML interval is `[3,3]`, the buffered interval `[2,2]`, and the
-combined interval `[0,5]`, with reason
+assertions. At the time of the probe, the DML interval was `[3,3]`, the buffered
+interval `[2,2]`, and the combined interval `[0,5]`, with reason
 `mixed_stage_disjoint_primary_keys_upper_bound`. Omitting the row-count fact
 still leaves the DML and total upper bounds unknown.
+
+## Current model
+
+The November 12 section below records the model behavior at the time of that
+probe. For that runnable example, the current analyzer reports `[5,5]`.
+Retaining an exact mixed-transaction sum requires exact component counts and
+provably disjoint complete primary keys on isolated ordinary tables.
+If any shared table has secondary indexes, the exact-sum rule requires every
+such index to be a DDL-declared global non-unique regular index without
+filtering or stored columns and with exact per-stage effects. In that case,
+no shared table may repeat a DML primary key, including unindexed shared
+tables. Ambiguous index DDL histories also fall outside the indexed rule.
+Index snapshots and other index categories with proven disjoint base keys keep
+a zero lower bound alongside the summed upper bound. Related writes that fail
+the disjoint-key proof, including same-key writes across stages, keep an
+unknown combined upper bound. Explicit primary-key predicates establish
+non-overlap only and never supply an affected-row count.
+
+## Managed and Omni calibration, December 1
+
+On December 1 JST, managed Spanner GoogleSQL on a free instance and Spanner
+Omni `2026.r4-lts.3` (Linux ARM64) agreed across all 42 phase pairs in 14 test
+cases. The [retained
+observations](evidence/mixed-indexed-mutations-20261201/observations.json) pin
+the Omni image by digest and include the DDL, transaction inputs, old-row
+facts, and per-phase results. Every case executed a standalone DML commit, a
+standalone buffered Mutation commit, and a combined mixed commit. Unmeasured
+setup writes restored initial rows before each phase and seeded the standalone
+Mutation phase with the post-DML row state. Every phase verified final row
+contents, including full rollback on the `UNIQUE` conflict negative control.
+Cleanup deleted both disposable databases and confirmed `NotFound` afterward.
+
+| Case | DML-only | Mutation-only | Mixed |
+| --- | ---: | ---: | ---: |
+| Unindexed control | 3 | 4 | 7 |
+| DML updates an indexed key, inserts with distinct, same new, or reused old index prefix on another base key | 5 | 5 | 10 |
+| Both insert, both update, or DML update with an insert-path upsert | 5 | 5 | 10 |
+| Update-path upsert or replace of an existing second row | 5 | 6 | 11 |
+| Buffered delete of another row | 5 | 2 | 7 |
+| DML delete then buffered insert | 2 | 5 | 7 |
+| Same base key, or UNIQUE key release and reuse | 5 | 5 | 10 |
+| UNIQUE key conflict | 5 | AlreadyExists | AlreadyExists |
+
+For the distinct-prefix fixture, `Events(Shard INT64, Id INT64, Note
+STRING(MAX), Label STRING(MAX))` uses non-null primary key `(Shard, Id)` and
+`CREATE INDEX EventsByNote ON Events(Note)`. Seeding `(1, 2, 'old', 'seed')`,
+updating `Note` to `'n'` via DML, and buffering an `Insert` of `(1, 3, 'new',
+'y')` with one affected DML row and old `Note` `'old'` produces `[10,10]` in
+the analyzer, matching the prefix controls that insert `'n'` or `'old'`.
+
+DML `DELETE` followed by buffered `Insert` keeps `[0,7]` because the per-stage
+DML delete cost remains an interval. `UNIQUE` key release and reuse on
+disjoint base keys stays outside the exact-sum rule at `[0,10]`. Same-base-key
+writes across stages fail the disjoint-key proof and keep an unknown combined
+upper bound, so the measured `10` in this fixture does not generalize to a
+static bound. `UNIQUE` key conflicts abort with `AlreadyExists` and produce no
+`CommitStats`. The analyzer retains separate DML and buffered-mutation quota
+boundaries.
 
 ## Local observations, November 12
 
@@ -132,9 +192,7 @@ SPANALYZER_MIXED_MUTATION_BACKEND=emulator \
   -run '^TestIntegrationMixedMutationPrimaryKeys$' ./mutation-count-lab
 ```
 
-The source-backed execution order and local measurements support this bounded
-implementation; they do not establish a new managed-service measurement or
-universal cross-stage formula. The earlier managed queue captures continue to
-replay offline, with same-key queue interactions still unknown before an exact
-whole-transaction observation. Full downloaded documents and routine test logs
-remain in task scratch; the receipt keeps only identities and observations.
+The November 12 measurements cover Omni and Emulator. The December 1
+calibration above covers the tested mixed transactions on managed Spanner and
+Omni. Earlier managed queue captures still replay offline. Same-key queue
+interactions remain unresolved without a whole-transaction observation.

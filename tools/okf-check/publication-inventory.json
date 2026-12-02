@@ -223,6 +223,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/fk-enforcement-20261113",
+      "path": "knowledge/research/runtime-verification/fk-enforcement-20261113.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/fk-full-name-analysis-20261113",
       "path": "knowledge/research/runtime-verification/fk-full-name-analysis-20261113.md",
       "parent_entry_id": "research/runtime-verification/index",
@@ -231,6 +237,12 @@
     {
       "entry_id": "research/runtime-verification/fts-index-choice-and-emulator-1.5.58-20260915",
       "path": "knowledge/research/runtime-verification/fts-index-choice-and-emulator-1.5.58-20260915.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
+      "entry_id": "research/runtime-verification/googlesql-release-20261202",
+      "path": "knowledge/research/runtime-verification/googlesql-release-20261202.md",
       "parent_entry_id": "research/runtime-verification/index",
       "document_kind": "concept"
     },
@@ -379,6 +391,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/managed-revalidation-20261127",
+      "path": "knowledge/research/runtime-verification/managed-revalidation-20261127.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/managed-revalidation-and-omni-differences-20261103",
       "path": "knowledge/research/runtime-verification/managed-revalidation-and-omni-differences-20261103.md",
       "parent_entry_id": "research/runtime-verification/index",
@@ -445,6 +463,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/omni-r6-integration-20261202",
+      "path": "knowledge/research/runtime-verification/omni-r6-integration-20261202.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/omni/index",
       "path": "knowledge/research/runtime-verification/omni/index.md",
       "parent_entry_id": "research/runtime-verification/index",
@@ -489,6 +513,30 @@
     {
       "entry_id": "research/runtime-verification/runtime-upgrades-20261108",
       "path": "knowledge/research/runtime-verification/runtime-upgrades-20261108.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
+      "entry_id": "research/runtime-verification/seek-count-prefix-units-20261129",
+      "path": "knowledge/research/runtime-verification/seek-count-prefix-units-20261129.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
+      "entry_id": "research/runtime-verification/seek-disjoint-intervals-20261201",
+      "path": "knowledge/research/runtime-verification/seek-disjoint-intervals-20261201.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
+      "entry_id": "research/runtime-verification/seek-type-function-atlas-20261202",
+      "path": "knowledge/research/runtime-verification/seek-type-function-atlas-20261202.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
+      "entry_id": "research/runtime-verification/spanemuboost-alpha-downstream-20261007",
+      "path": "knowledge/research/runtime-verification/spanemuboost-alpha-downstream-20261007.md",
       "parent_entry_id": "research/runtime-verification/index",
       "document_kind": "concept"
     },

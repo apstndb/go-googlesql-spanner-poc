@@ -76,7 +76,7 @@ func TestSpannerSysManifestProjection(t *testing.T) {
 	if got, want := projectedColumns, 539; got != want {
 		t.Errorf("projected column count = %d, want %d", got, want)
 	}
-	if got, want := absentColumns, 93; got != want {
+	if got, want := absentColumns, 99; got != want {
 		t.Errorf("absent column count = %d, want %d", got, want)
 	}
 }

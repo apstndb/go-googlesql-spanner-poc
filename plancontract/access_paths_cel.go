@@ -17,6 +17,10 @@ func celAccessPaths(paths []AccessPath) []map[string]interface{} {
 		if path.NullFiltered != nil {
 			nullFiltered = *path.NullFiltered
 		}
+		var leadingEquality interface{}
+		if path.LeadingEqualityPrefix != nil {
+			leadingEquality = *path.LeadingEqualityPrefix
+		}
 		selectors := path.InferredConstraintSelectors
 		if selectors == nil {
 			selectors = []string{}
@@ -37,6 +41,8 @@ func celAccessPaths(paths []AccessPath) []map[string]interface{} {
 			"seekable_key_size": path.SeekableKeySize, "range_seekable_key_size": rangeSize,
 			"declared_key_count": keyCount, "key_columns": path.KeyColumns,
 			"stored_columns": path.StoredColumns, "null_filtered": nullFiltered,
+			"seek_key_predicates":     celSeekKeyPredicates(path.SeekKeyPredicates),
+			"leading_equality_prefix": leadingEquality,
 		})
 	}
 	return out
@@ -54,6 +60,23 @@ func celScanConditions(conditions []ScanCondition) []map[string]interface{} {
 	for _, condition := range conditions {
 		out = append(out, map[string]interface{}{
 			"index": condition.Index, "expression": condition.Expression, "columns": condition.Columns,
+		})
+	}
+	return out
+}
+
+func celSeekKeyPredicates(predicates []SeekKeyPredicate) []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, len(predicates))
+	for _, predicate := range predicates {
+		var position interface{}
+		if predicate.KeyPosition != nil {
+			position = *predicate.KeyPosition
+		}
+		out = append(out, map[string]interface{}{
+			"condition_index": predicate.ConditionIndex, "index": predicate.Index,
+			"expression": predicate.Expression, "kind": predicate.Kind,
+			"operator": predicate.Operator, "column": predicate.Column,
+			"key_position": position,
 		})
 	}
 	return out

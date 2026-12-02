@@ -1,5 +1,5 @@
 // Command omni-integration-runner starts one pinned Spanner Omni runtime and
-// runs both live integration packages against that shared endpoint.
+// runs all three live integration suites against that shared endpoint.
 package main
 
 import (
@@ -136,7 +136,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			stepErrors = append(stepErrors, err)
 		}
 		result.Steps = append(result.Steps, entry)
-		// The suites own separate databases. Retain both results when one
+		// The suites own separate databases. Retain all results when one
 		// fails, while never starting more work after cancellation.
 		if ctx.Err() != nil {
 			break

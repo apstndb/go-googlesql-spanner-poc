@@ -2,7 +2,6 @@ package main
 
 import (
 	spanalyzer "github.com/apstndb/spanalyzer"
-	"github.com/apstndb/spanalyzer/plancontract"
 )
 
 const planReportSummaryVersionV1Alpha = "v1alpha-plan-summary-v1"
@@ -11,6 +10,7 @@ const planReportSummaryVersionV1Alpha = "v1alpha-plan-summary-v1"
 // accidentally add bulky fields to summaries. Contracts are evaluated against
 // the full in-memory report before this serialization-only projection.
 type planReportSummary struct {
+	IndexComparisonTarget  string                         `json:"index_comparison_target,omitempty"`
 	ReportVersion          string                         `json:"report_version"`
 	Status                 string                         `json:"status"`
 	Backend                string                         `json:"backend"`
@@ -37,6 +37,7 @@ type planReportSummarySource struct {
 }
 
 type planReportSummaryQuery struct {
+	SeekComparison        *planReportSeekComparison                 `json:"seek_comparison,omitempty"`
 	MutationCounts        map[string]spanalyzer.MutationCountReport `json:"mutation_counts,omitempty"`
 	MutationCountError    string                                    `json:"mutation_count_error,omitempty"`
 	TargetID              string                                    `json:"target_id"`
@@ -66,6 +67,7 @@ type planReportSummaryVariant struct {
 
 func summarizePlanReport(report planReport) planReportSummary {
 	summary := planReportSummary{
+		IndexComparisonTarget:  report.IndexComparisonTarget,
 		ReportVersion:          planReportSummaryVersionV1Alpha,
 		Status:                 report.Status,
 		Backend:                report.Backend,
@@ -86,6 +88,7 @@ func summarizePlanReport(report planReport) planReportSummary {
 	}
 	for _, query := range report.Queries {
 		q := planReportSummaryQuery{
+			SeekComparison:        query.SeekComparison,
 			MutationCounts:        query.MutationCounts,
 			MutationCountError:    query.MutationCountError,
 			TargetID:              query.TargetID,
@@ -106,7 +109,7 @@ func summarizePlanReport(report planReport) planReportSummary {
 		if query.Status == "ok" {
 			paths := query.AccessPaths
 			if paths == nil {
-				paths = []plancontract.AccessPath{}
+				paths = []planReportAccessPath{}
 			}
 			q.AccessPaths = paths
 		}

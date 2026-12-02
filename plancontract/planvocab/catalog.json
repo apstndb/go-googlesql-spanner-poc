@@ -182,7 +182,7 @@
       },
       {
         "path": "plancontract/planvocab/catalog_source.json",
-        "sha256": "bd88e9fe6ab17f4467652a531d6506cec4ea7d7930c3145ef9b9df9109ad774a"
+        "sha256": "94ca4f8a41fdae2e927d481d94a1e4a047f1147b6cf2071457d42edb256b092f"
       },
       {
         "path": "research/spanner-query-plan-shape/AGGREGATE_FUNCTION_AGG_TYPE_OBSERVATIONS_2026-08-11.md",
@@ -298,11 +298,11 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/condition_boundary_cases.go",
-        "sha256": "b700f4591fa49cb91d4f92949e4850420a55e1df0113dfc54694bdddc1192b09"
+        "sha256": "ae359fa8e3533b437c23e177a95bbbacdaed3a80888f97e6692f1f2ddb1c6311"
       },
       {
         "path": "tools/spanner-query-plan-shape/condition_boundary_omni_test.go",
-        "sha256": "7bbaec7eac980edcd69c960512ef162b5b6ce30356640a5e0ddf9496e35f1a02"
+        "sha256": "2ac93de34a708e42779cad58e829fa70b9571ad987793468a6e2ca4a857878fa"
       },
       {
         "path": "tools/spanner-query-plan-shape/dml_surface_omni_test.go",
@@ -314,7 +314,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/expectation_manifest_contract_test.go",
-        "sha256": "ea78b5ef55f614b87f337b0f74919a23c848bd185080634e503b2021d458f2d1"
+        "sha256": "f7a2a24848cee0a1de418e0f72d00bce488b7d8d03b3bcba9a3023f235716ca1"
       },
       {
         "path": "tools/spanner-query-plan-shape/expression_index_cases.go",
@@ -342,7 +342,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/google_sql_surface_omni_test.go",
-        "sha256": "19be867ab7ce485c3164f9ceed577ece9206cc9cc006780c454227d4060ffcb7"
+        "sha256": "f696ff7a99bc83c0ca4d95f1955273c0d5a925fef08bf2656b1cfed9a0da74e9"
       },
       {
         "path": "tools/spanner-query-plan-shape/gql_hint_surface_cases.go",
@@ -378,7 +378,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/gql_surface_omni_test.go",
-        "sha256": "fc2349605a8fb3f0a893e6035da6e22f1c18deef997b99bfd4b63a806b2f40c0"
+        "sha256": "a32b9a78a27e790e62e70ab0dad7011fa4af54eddedcb898732bfe7079274bb7"
       },
       {
         "path": "tools/spanner-query-plan-shape/hint_position_cases.go",
@@ -410,7 +410,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/omni_runtime_test.go",
-        "sha256": "7b15caeb1d70d07709c9aada769cbcffa582f53976586906272bfd7b52e4f38d"
+        "sha256": "107a123f59464cfa57dc81ede97cce2d1b4b8c7e3f08e7dd8e6918fbea09d382"
       },
       {
         "path": "tools/spanner-query-plan-shape/optimizer_v9_cases.go",
@@ -498,7 +498,7 @@
       },
       {
         "path": "tools/spanner-query-plan-shape/testdata/condition_boundary_expectations.json",
-        "sha256": "17b22c72d1d3ad0fb2434e22550929555794a1dff10570eadf6f4f28c6da56e3"
+        "sha256": "1c3dc9ad7d7dcd5e06b7f9b4da21f9e07b728eecdb2705bfad8d2e7f4434ce23"
       },
       {
         "path": "tools/spanner-query-plan-shape/testdata/dml_expectations.json",
@@ -1049,6 +1049,12 @@
       ],
       "kind": "RELATIONAL",
       "metadata": [
+        {
+          "key": "order_preserving",
+          "values": [
+            "true"
+          ]
+        },
         {
           "key": "subquery_cluster_node"
         }
@@ -1691,7 +1697,7 @@
           "kind": "SCALAR",
           "type": "Left",
           "variable": "present",
-          "multiple": false
+          "multiple": true
         },
         {
           "kind": "SCALAR",

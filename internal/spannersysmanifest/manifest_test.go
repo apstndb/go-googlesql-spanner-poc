@@ -12,10 +12,10 @@ func TestDecodeRepositoryManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode() error = %v", err)
 	}
-	if got, want := document.Source.Commit, "a9e779d0236a9d4a53c757cc74bd63b5175d67f0"; got != want {
+	if got, want := document.Source.Commit, "fa032b294de341195e75682492b1a1e927759354"; got != want {
 		t.Fatalf("source commit = %q, want %q", got, want)
 	}
-	if got, want := document.ContentSHA256, "430fc11a13992c9e24022e37d9d1ff5e8ab8838707e50c099e5574488a4176e0"; got != want {
+	if got, want := document.ContentSHA256, "0742020629750da7fbcb1db13dbbc9cfeebfe2f1408c323ab0106a337145fa13"; got != want {
 		t.Fatalf("content SHA-256 = %q, want %q", got, want)
 	}
 
@@ -40,7 +40,7 @@ func TestDecodeRepositoryManifest(t *testing.T) {
 	if got, want := tableCount, 53; got != want {
 		t.Errorf("table count = %d, want %d", got, want)
 	}
-	if got, want := columnCount, 632; got != want {
+	if got, want := columnCount, 638; got != want {
 		t.Errorf("column count = %d, want %d", got, want)
 	}
 	if got, want := projectedTables, 50; got != want {
@@ -49,7 +49,7 @@ func TestDecodeRepositoryManifest(t *testing.T) {
 	if got, want := projectedColumns, 539; got != want {
 		t.Errorf("projected column count = %d, want %d", got, want)
 	}
-	if got, want := absentColumns, 93; got != want {
+	if got, want := absentColumns, 99; got != want {
 		t.Errorf("absent column count = %d, want %d", got, want)
 	}
 	if got, want := len(document.Documentation), 11; got != want {

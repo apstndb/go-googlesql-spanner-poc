@@ -106,6 +106,13 @@ Keep tests close to the code under test:
 - Query generator behavior: `internal/querygen/*_test.go`
 - Query generator CLI and integration behavior: `cmd/spanner-query-gen/*_test.go`
 
+When a new Spanner GoogleSQL function appears in documentation or on a
+runtime, add a minimal reproducible SQL case in a new dated batch and link
+it from the runtime index. Follow the [typed function atlas](knowledge/research/runtime-verification/seek-type-function-atlas-20261202.md)
+for the function index and evidence format. Where valid, test the function on
+the key and on the bound value. Record the runtime and the operators that own
+the seek, split and residual conditions, or why the case could not run.
+
 Prefer focused regression tests using small inline DDL. For proto tests, use
 the descriptor fixture at:
 
