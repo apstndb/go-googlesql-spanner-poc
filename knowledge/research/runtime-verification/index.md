@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| Omni, 2026-12-02 JST | [GoogleSQL 2026.12.1 feature probes](googlesql-release-20261202.md). Upstream source changes, runnable SQL and controls. |
 | Omni r4 LTS.3 and r5.2, 2026-12-02 JST | [Typed functions in Seek Condition and Split Range](seek-type-function-atlas-20261202.md). Typed primary keys, bound expressions and operator-local conditions. |
 | Omni r4 LTS.3 and r5.2, 2026-12-01 JST | [Disjoint integer ranges and parameter guards](seek-disjoint-intervals-20261201.md). Same-result range, membership and residual controls. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-01 JST | [Indexed mixed-transaction counts](mixed-disjoint-key-bounds-20261112.md#managed-and-omni-calibration-december-1). All 42 phase pairs matched, including unique-key conflict controls. |

@@ -57,6 +57,7 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-01 JST, r4 LTS.3 arm64 | Follow-up | Matched managed Spanner across 42 DML-only, Mutation-only, and mixed commit phase pairs. | [Indexed CommitStats](../mixed-disjoint-key-bounds-20261112.md#managed-and-omni-calibration-december-1) |
 | 2026-12-01 JST, r4 LTS.3 and r5.2 (linux/arm64) | Follow-up | Increasing the row count in an excluded interval distinguished residual scans from separate seek ranges. | [Disjoint ranges and guards](../seek-disjoint-intervals-20261201.md) |
 | 2026-12-02 JST, r4 LTS.3 and r5.2 (linux/arm64) | Follow-up | Compared typed scalar, graph, search and ANN plans. | [Function and type atlas](../seek-type-function-atlas-20261202.md) |
+| 2026-12-02 JST, linux/arm64 | First coverage | Replayed GoogleSQL 2026.12.1 cases for aggregate ordering, graph distinctness and candidate syntax. | [Upstream probes](../googlesql-release-20261202.md) |
 
 ## Publication and source context
 
