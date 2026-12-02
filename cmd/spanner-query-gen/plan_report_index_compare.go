@@ -225,6 +225,6 @@ func writeIndexKeyRows(b *strings.Builder, variant string, p planReportAccessPat
 		}
 	}
 	if len(unassignedSeek)+len(unassignedResidual) > 0 {
-		row("Unassigned", unassignedSeek, unassignedResidual)
+		row("Unassigned to a declared key", unassignedSeek, unassignedResidual)
 	}
 }

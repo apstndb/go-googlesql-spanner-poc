@@ -46,6 +46,10 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 	for _, n := range plan.GetPlanNodes() {
 		nodes[n.GetIndex()] = n
 	}
+	scanIDs := make(map[int32]bool, len(paths))
+	for _, path := range paths {
+		scanIDs[path.ScanIndex] = true
+	}
 	for i := range paths {
 		p := &paths[i]
 		if p.ScanTargetKind != "table" {
@@ -68,17 +72,19 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 		sources := map[int32]bool{}
 		for _, cond := range p.SeekConditions {
 			for _, ref := range cond.ReferenceCandidates {
-				switch ref.Operator {
-				case "Scan":
+				if scanIDs[ref.OperatorIndex] {
 					sources[ref.OperatorIndex] = true
+					continue
+				}
+				switch ref.Operator {
 				case "Create Batch":
-					for id := range relationalScanLeaves(ref.OperatorIndex, nodes) {
+					for id := range relationalScanLeaves(ref.OperatorIndex, nodes, scanIDs) {
 						sources[id] = true
 					}
 				case "DataBlockToRow":
 					// A batch scan's target names the batch whose output slots
 					// Create Batch defines, e.g. $v2 and v2.Batch.Id.
-					for leaf := range relationalScanLeaves(ref.OperatorIndex, nodes) {
+					for leaf := range relationalScanLeaves(ref.OperatorIndex, nodes, scanIDs) {
 						for _, batch := range paths {
 							if batch.ScanIndex != leaf || batch.ScanTargetKind != "batch" || !strings.HasPrefix(batch.ScanTarget, "$") {
 								continue
@@ -90,7 +96,7 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 								}
 								for _, link := range producer.GetChildLinks() {
 									if strings.HasPrefix(link.GetVariable(), prefix) {
-										for id := range relationalScanLeaves(producer.GetIndex(), nodes) {
+										for id := range relationalScanLeaves(producer.GetIndex(), nodes, scanIDs) {
 											sources[id] = true
 										}
 										break
@@ -115,7 +121,7 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 	}
 }
 
-func relationalScanLeaves(root int32, nodes map[int32]*spannerpb.PlanNode) map[int32]bool {
+func relationalScanLeaves(root int32, nodes map[int32]*spannerpb.PlanNode, scanIDs map[int32]bool) map[int32]bool {
 	leaves, seen := map[int32]bool{}, map[int32]bool{}
 	pending := []int32{root}
 	for len(pending) > 0 {
@@ -126,12 +132,12 @@ func relationalScanLeaves(root int32, nodes map[int32]*spannerpb.PlanNode) map[i
 		}
 		seen[id] = true
 		node := nodes[id]
-		if node.GetDisplayName() == "Scan" {
+		if scanIDs[id] {
 			leaves[id] = true
 			continue
 		}
 		for _, link := range node.GetChildLinks() {
-			if nodes[link.GetChildIndex()].GetKind() == spannerpb.PlanNode_RELATIONAL {
+			if scanIDs[link.GetChildIndex()] || nodes[link.GetChildIndex()].GetKind() == spannerpb.PlanNode_RELATIONAL {
 				pending = append(pending, link.GetChildIndex())
 			}
 		}
