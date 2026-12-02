@@ -447,3 +447,14 @@ func TestSeekKeyPredicatesUnwrappedConjunctionBoundaries(t *testing.T) {
 	root = p.fn(p.desc(a)+" AND "+p.desc(disjunction), a, disjunction)
 	assertSeek(t, seekPath(t, p.plan(root), []string{"K", "S"}), -1, seekSummary{"equality", "=", "K", 0}, seekSummary{"unknown", "", "", -1})
 }
+
+func TestSeekKeyPredicatesDollarInConstant(t *testing.T) {
+	for _, literal := range []string{"'usd'", "'$usd'", "'a$usd'", "'$'"} {
+		t.Run(literal, func(t *testing.T) {
+			p := newSeekPlan(t, "Idx", map[string]string{"k": "K"})
+			root := p.fn("($k = "+literal+")", p.ref("$k"), p.add("Constant", literal))
+			assertSeek(t, seekPath(t, p.plan(root), []string{"K"}), 1,
+				seekSummary{"equality", "=", "K", 0})
+		})
+	}
+}

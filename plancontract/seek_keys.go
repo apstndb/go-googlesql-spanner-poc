@@ -283,7 +283,7 @@ func classifySeekConjunct(node *spannerpb.PlanNode, nodes map[int32]*spannerpb.P
 // still has two bound references. Anything that could hide a reference counts
 // as incomplete, which prevents classifying either a guard or a key comparison: subqueries,
 // dangling links, cycles, nodes other than Function, Parameter, Constant and
-// Reference, a childless node whose text mentions `$`, and oversized trees.
+// Reference, a compact non-constant leaf whose text mentions `$`, and oversized trees.
 func scalarReferences(root *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanNode, bindings map[string]string) (bound, total int, complete bool) {
 	complete = true
 	const budget = 4096
@@ -309,8 +309,8 @@ func scalarReferences(root *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanN
 			complete = false
 			return
 		}
-		if len(node.GetChildLinks()) == 0 && strings.Contains(description, "$") {
-			// A compact description whose operands were not emitted as nodes.
+		if node.GetDisplayName() != "Constant" && len(node.GetChildLinks()) == 0 && strings.Contains(description, "$") {
+			// A compact expression can omit a reference. In a Constant leaf the dollar sign is data.
 			complete = false
 			return
 		}
