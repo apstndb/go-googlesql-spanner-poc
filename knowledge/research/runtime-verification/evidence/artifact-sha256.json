@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-12-02",
+  "recorded_on": "2026-12-03",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
     "catalog-identity-20260906/probe.go.txt": "adc1c9869760432b65d7af4aef306a41c51967f2091bf7329acadab4b6ec5db3",
@@ -2312,6 +2312,8 @@
     "omni-r4-20261004/volatile-rand/volatile-probe.go.txt": "7ed469a394744814d16e8061c0f829d369538486bcac2374c910e184ab155ed3",
     "omni-r4-20261004/volatile-rand/volatile-r4.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "omni-r4-20261004/volatile-rand/volatile-r4.stdout": "cd191ba758d2a323659fb35086bd9caa0ebc3dccdc5b8690ac588e83d792aa0f",
+    "omni-r6-integration-20261202/receipt.json": "064a30868a6155198e3796ceb8d8595571a4468d6f10925300d6dadac9932113",
+    "omni-r6-integration-20261202/replay-20261203.json": "5463be79f224e1066cdec319c9af73504b9b3045457752d8c8611756b272e98a",
     "plan-report-access-paths-20261108/complete-check-infoschema.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plan-report-access-paths-20261108/complete-check-planvocab.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plan-report-access-paths-20261108/complete-check-spannersys.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",

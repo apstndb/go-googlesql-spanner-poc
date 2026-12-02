@@ -1,5 +1,5 @@
 // Command omni-integration-runner starts one pinned Spanner Omni runtime and
-// runs both live integration packages against that shared endpoint.
+// runs all three live integration suites against that shared endpoint.
 package main
 
 import (

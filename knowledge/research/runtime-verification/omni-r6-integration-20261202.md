@@ -31,6 +31,8 @@ On LTS.3, both input forms produced one named `spanalyzer_remote.remote_add` TVF
 | 2026.r5.2 | 9 Internal | 9 Internal | Fail | Pass | Pass |
 | 2026.r6 | 9 Internal | 9 Internal | Fail | Pass | Pass |
 
+A December 3 JST clean-tree replay at commit `0ca88ff` reproduced the December 2 r6 row on Linux arm64. [Replay results](evidence/omni-r6-integration-20261202/replay-20261203.json)
+
 The first r6 run also exposed two differences from the LTS.3 profile. For a missing `SECURE_CONTEXT` key, r6 reported `Missing secure parameter: key` at v1–9, just as r5.2 did. LTS.3 reported an unsupported built-in. For the GQL short `EXISTS` query, the number of Aggregate operators at v6–9 was three on r5.2 and r6 and two on LTS.3. All three images produced three at v1–4 and one at v5. The r6 profile now checks both observed behaviors. The remote-function test continues to require a successful plan.
 
 ## Reproduction
