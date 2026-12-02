@@ -50,39 +50,8 @@ func TestExpressionIndex_RealSpanner(t *testing.T) {
 		client,
 		databaseName,
 		fmt.Sprintf("ExpressionIndexProbe_%d", time.Now().UnixNano()),
+		true,
 	)
-}
-
-func verifyExpressionIndexRejected(
-	ctx context.Context,
-	t *testing.T,
-	admin *database.DatabaseAdminClient,
-	databaseName string,
-	tableName string,
-) {
-	t.Helper()
-
-	if err := updateExpressionIndexDDL(ctx, admin, databaseName, expressionIndexTableDDL(tableName)); err != nil {
-		t.Fatalf("create expression-index rejection fixture table: %v", err)
-	}
-	defer func() {
-		if err := updateExpressionIndexDDL(ctx, admin, databaseName, "DROP TABLE "+tableName); err != nil {
-			t.Errorf("drop expression-index rejection fixture table: %v", err)
-		}
-	}()
-
-	indexName := tableName + "ByCity"
-	err := updateExpressionIndexDDL(ctx, admin, databaseName, fmt.Sprintf(
-		"CREATE INDEX %s ON %s((JSON_VALUE(VenueData.address.city)))",
-		indexName,
-		tableName,
-	))
-	if err == nil {
-		t.Fatal("expression-index DDL succeeded, want pinned Emulator syntax rejection")
-	}
-	if status.Code(err) != codes.InvalidArgument || !strings.Contains(strings.ToLower(err.Error()), "syntax error") {
-		t.Fatalf("expression-index rejection = %v, want InvalidArgument syntax error", err)
-	}
 }
 
 func verifyExpressionIndexAccepted(
@@ -92,29 +61,26 @@ func verifyExpressionIndexAccepted(
 	client *spanner.Client,
 	databaseName string,
 	tableName string,
+	expectExpressionMetadata bool,
 ) {
 	t.Helper()
 
 	cityIndex := tableName + "ByCity"
 	mixedIndex := tableName + "ByNameState"
 	noWrapIndex := tableName + "ByCityNoWrap"
-	createdIndexes := make([]string, 0, 3)
 	tableCreated := false
 	cleanup := func(cleanupCtx context.Context) error {
-		for len(createdIndexes) > 0 {
-			last := len(createdIndexes) - 1
-			indexName := createdIndexes[last]
-			if err := updateExpressionIndexDDL(cleanupCtx, admin, databaseName, "DROP INDEX "+indexName); err != nil {
-				return fmt.Errorf("drop index %s: %w", indexName, err)
-			}
-			createdIndexes = createdIndexes[:last]
+		if !tableCreated {
+			return nil
 		}
-		if tableCreated {
-			if err := updateExpressionIndexDDL(cleanupCtx, admin, databaseName, "DROP TABLE "+tableName); err != nil {
-				return fmt.Errorf("drop table %s: %w", tableName, err)
-			}
-			tableCreated = false
+		indexNames, err := listExpressionIndexFixtureIndexes(cleanupCtx, client, tableName)
+		if err != nil {
+			return fmt.Errorf("list indexes for %s: %w", tableName, err)
 		}
+		if err := updateExpressionIndexDDLBatch(cleanupCtx, admin, databaseName, expressionIndexCleanupStatements(indexNames, tableName)); err != nil {
+			return fmt.Errorf("drop expression-index fixture %s: %w", tableName, err)
+		}
+		tableCreated = false
 		return nil
 	}
 	defer func() {
@@ -130,40 +96,25 @@ func verifyExpressionIndexAccepted(
 	}
 	tableCreated = true
 
-	acceptedDDLs := []struct {
-		name string
-		sql  string
-	}{
-		{
-			name: cityIndex,
-			sql: fmt.Sprintf(
-				"CREATE INDEX %s ON %s((JSON_VALUE(VenueData.address.city)))",
-				cityIndex,
-				tableName,
-			),
-		},
-		{
-			name: mixedIndex,
-			sql: fmt.Sprintf(
-				"CREATE INDEX %s ON %s(VenueName, (JSON_VALUE(VenueData.address.state)))",
-				mixedIndex,
-				tableName,
-			),
-		},
-		{
-			name: noWrapIndex,
-			sql: fmt.Sprintf(
-				"CREATE INDEX %s ON %s(JSON_VALUE(VenueData.address.city))",
-				noWrapIndex,
-				tableName,
-			),
-		},
+	acceptedDDLs := []string{
+		fmt.Sprintf(
+			"CREATE INDEX %s ON %s((JSON_VALUE(VenueData.address.city)))",
+			cityIndex,
+			tableName,
+		),
+		fmt.Sprintf(
+			"CREATE INDEX %s ON %s(VenueName, (JSON_VALUE(VenueData.address.state)))",
+			mixedIndex,
+			tableName,
+		),
+		fmt.Sprintf(
+			"CREATE INDEX %s ON %s(JSON_VALUE(VenueData.address.city))",
+			noWrapIndex,
+			tableName,
+		),
 	}
-	for _, ddl := range acceptedDDLs {
-		if err := updateExpressionIndexDDL(ctx, admin, databaseName, ddl.sql); err != nil {
-			t.Fatalf("create expression-index fixture %s: %v", ddl.name, err)
-		}
-		createdIndexes = append(createdIndexes, ddl.name)
+	if err := updateExpressionIndexDDLBatch(ctx, admin, databaseName, acceptedDDLs); err != nil {
+		t.Fatalf("create expression-index fixtures on %s: %v", tableName, err)
 	}
 
 	descendingName := tableName + "ByCityDesc"
@@ -173,7 +124,6 @@ func verifyExpressionIndexAccepted(
 		tableName,
 	))
 	if descendingErr == nil {
-		createdIndexes = append(createdIndexes, descendingName)
 		t.Fatal("descending GoogleSQL expression-index key succeeded, want current syntax boundary")
 	}
 	if status.Code(descendingErr) != codes.InvalidArgument || !strings.Contains(strings.ToLower(descendingErr.Error()), "syntax error") {
@@ -187,18 +137,28 @@ func verifyExpressionIndexAccepted(
 		tableName,
 	))
 	if volatileErr == nil {
-		createdIndexes = append(createdIndexes, volatileName)
 		t.Fatal("non-deterministic expression index succeeded, want semantic rejection")
 	}
-	if status.Code(volatileErr) != codes.InvalidArgument || !strings.Contains(strings.ToLower(volatileErr.Error()), "non-deterministic expression") {
+	if (status.Code(volatileErr) != codes.InvalidArgument && status.Code(volatileErr) != codes.FailedPrecondition) || !strings.Contains(strings.ToLower(volatileErr.Error()), "non-deterministic") {
 		t.Errorf("non-deterministic expression-index error = %v, want semantic rejection", volatileErr)
 	}
 
-	rows := loadExpressionIndexColumns(ctx, t, client, tableName)
-	assertExpressionIndexRows(t, rows, cityIndex, mixedIndex, noWrapIndex)
-	assertExpressionIndexColumnsAreNotTableColumns(ctx, t, client, tableName)
-	assertExpressionIndexCanonicalDDL(ctx, t, admin, databaseName, tableName, cityIndex, noWrapIndex)
-	assertExpressionIndexReconstructionFailsClosed(ctx, t, client, cityIndex)
+	discovered, err := infoschem.DiscoverColumns(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := discovered["INDEX_COLUMNS"]["EXPRESSION"]; got != expectExpressionMetadata {
+		t.Fatalf("INDEX_COLUMNS.EXPRESSION available=%t, want %t", got, expectExpressionMetadata)
+	}
+	rows := loadExpressionIndexColumns(ctx, t, client, tableName, expectExpressionMetadata)
+	if expectExpressionMetadata {
+		assertExpressionIndexRows(t, rows, cityIndex, mixedIndex, noWrapIndex)
+		assertExpressionIndexColumnsAreNotTableColumns(ctx, t, client, tableName)
+	} else if len(rows) != 1 || rows[0].IndexName != mixedIndex || rows[0].ColumnName != "VenueName" {
+		t.Errorf("Emulator expression-index key metadata = %+v, want only the ordinary mixed key", rows)
+	}
+	assertExpressionIndexCanonicalDDL(ctx, t, admin, databaseName, tableName, cityIndex, noWrapIndex, expectExpressionMetadata)
+	assertExpressionIndexReconstructionFailsClosed(ctx, t, client, cityIndex, expectExpressionMetadata)
 	if err := cleanup(ctx); err != nil {
 		t.Fatalf("cleanup expression-index fixture: %v", err)
 	}
@@ -229,17 +189,70 @@ func updateExpressionIndexDDL(
 	return op.Wait(ctx)
 }
 
+func updateExpressionIndexDDLBatch(
+	ctx context.Context,
+	admin *database.DatabaseAdminClient,
+	databaseName string,
+	statements []string,
+) error {
+	op, err := admin.UpdateDatabaseDdl(ctx, &databasepb.UpdateDatabaseDdlRequest{
+		Database:   databaseName,
+		Statements: statements,
+	})
+	if err != nil {
+		return fmt.Errorf("batch of %d statements: %w", len(statements), err)
+	}
+	if err := op.Wait(ctx); err != nil {
+		if meta, metaErr := op.Metadata(); metaErr == nil && meta != nil {
+			return fmt.Errorf("batch of %d statements (applied %d): %w", len(statements), len(meta.GetCommitTimestamps()), err)
+		}
+		return fmt.Errorf("batch of %d statements: %w", len(statements), err)
+	}
+	return nil
+}
+
+// listExpressionIndexFixtureIndexes returns non-PRIMARY_KEY indexes on the
+// default-schema fixture table so cleanup can drop a partially applied batch
+// or an unexpectedly accepted rejection probe.
+func listExpressionIndexFixtureIndexes(ctx context.Context, client *spanner.Client, tableName string) ([]string, error) {
+	iter := client.Single().Query(ctx, spanner.Statement{
+		SQL: `SELECT INDEX_NAME
+                FROM INFORMATION_SCHEMA.INDEXES
+               WHERE TABLE_SCHEMA = '' AND TABLE_NAME = @table_name
+                 AND INDEX_NAME != 'PRIMARY_KEY'
+               ORDER BY INDEX_NAME`,
+		Params: map[string]any{"table_name": tableName},
+	})
+	defer iter.Stop()
+	var rows []struct {
+		IndexName string `spanner:"INDEX_NAME"`
+	}
+	if err := spanner.SelectAll(iter, &rows); err != nil {
+		return nil, err
+	}
+	indexNames := make([]string, 0, len(rows))
+	for _, row := range rows {
+		indexNames = append(indexNames, row.IndexName)
+	}
+	return indexNames, nil
+}
+
 func loadExpressionIndexColumns(
 	ctx context.Context,
 	t *testing.T,
 	client *spanner.Client,
 	tableName string,
+	hasExpressionMetadata bool,
 ) []*infoschem.IndexColumn {
 	t.Helper()
+	expressionColumn := "EXPRESSION"
+	if !hasExpressionMetadata {
+		expressionColumn = "CAST(NULL AS STRING) AS EXPRESSION"
+	}
 	iter := client.Single().Query(ctx, spanner.Statement{
 		SQL: `SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, INDEX_TYPE, COLUMN_NAME,
                      ORDINAL_POSITION, COLUMN_ORDERING, IS_NULLABLE, SPANNER_TYPE,
-                     EXPRESSION
+                     ` + expressionColumn + `
                 FROM INFORMATION_SCHEMA.INDEX_COLUMNS
                WHERE TABLE_SCHEMA = '' AND TABLE_NAME = @table_name
                  AND INDEX_NAME != 'PRIMARY_KEY'
@@ -344,6 +357,7 @@ func assertExpressionIndexCanonicalDDL(
 	tableName string,
 	cityIndex string,
 	noWrapIndex string,
+	hasExpressionMetadata bool,
 ) {
 	t.Helper()
 	response, err := admin.GetDatabaseDdl(ctx, &databasepb.GetDatabaseDdlRequest{Database: databaseName})
@@ -359,7 +373,16 @@ func assertExpressionIndexCanonicalDDL(
 		for _, statement := range response.Statements {
 			if strings.Contains(statement, "CREATE INDEX "+indexName+" ON "+tableName) {
 				found = true
-				if !strings.Contains(statement, expression) {
+				if !hasExpressionMetadata {
+					// The pinned Emulator also loses these keys in GetDatabaseDdl.
+					// Record that upstream gap; reconstruction is independently
+					// required to reject the incomplete metadata above.
+					wantIncomplete := "CREATE INDEX " + indexName + " ON " + tableName + "()"
+					if strings.TrimSpace(statement) != wantIncomplete {
+						t.Errorf("Emulator expression-index serialization = %q, want known incomplete %q", statement, wantIncomplete)
+					}
+					t.Logf("known Emulator expression-key serialization gap: %s", statement)
+				} else if !strings.Contains(statement, expression) {
 					t.Errorf("canonical DDL for %s = %q, want expression fragment %q", indexName, statement, expression)
 				}
 				break
@@ -376,13 +399,14 @@ func assertExpressionIndexReconstructionFailsClosed(
 	t *testing.T,
 	client *spanner.Client,
 	cityIndex string,
+	hasExpressionMetadata bool,
 ) {
 	t.Helper()
 	loaded, err := astconv.LoadSchema(ctx, client)
 	if err != nil {
 		t.Fatalf("LoadSchema with expression index: %v", err)
 	}
-	partial := &astconv.Schema{}
+	partial := &astconv.Schema{Columns: loaded.Columns}
 	for _, index := range loaded.Indexes {
 		if index.IndexName == cityIndex {
 			partial.Indexes = append(partial.Indexes, index)
@@ -393,8 +417,12 @@ func assertExpressionIndexReconstructionFailsClosed(
 			partial.IndexColumns = append(partial.IndexColumns, column)
 		}
 	}
-	if len(partial.Indexes) != 1 || len(partial.IndexColumns) != 1 {
-		t.Fatalf("loaded expression index has indexes=%d columns=%d, want 1/1", len(partial.Indexes), len(partial.IndexColumns))
+	wantKeys := 0
+	if hasExpressionMetadata {
+		wantKeys = 1
+	}
+	if len(partial.Indexes) != 1 || len(partial.IndexColumns) != wantKeys {
+		t.Fatalf("loaded expression index has indexes=%d columns=%d, want 1/%d", len(partial.Indexes), len(partial.IndexColumns), wantKeys)
 	}
 	_, err = partial.ToDDLStatements()
 	if err == nil || !strings.Contains(err.Error(), "unsupported expression index") {

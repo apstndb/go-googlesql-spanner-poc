@@ -11,16 +11,29 @@ deliberate deferrals.
 - `generate`, `check`, `explain-plan`, `vet`, `plan-report`,
   `config-schema`, `plan-report-schema`, and `plan-contract-schema`
   subcommands.
+- Continued `explain-plan` / `vet` inspection after target planning failures,
+  with partial status, scoped unsuppressible errors and preserved later result
+  fields/warnings. Shared generation conflicts remain errors; `generate` and
+  `check` stay strict.
 - Query result DTO and SQL constant generation for Spanner, BigQuery, and
   reviewable `external_query` declarations.
 - Basic runtime query free functions for Spanner and BigQuery query
   cardinalities (`one`, `maybe_one`, `many`) plus row-set DML
   `THEN RETURN`. Optional Spanner queries emit typed params structs and
   `Build<Name>SQL` helpers instead of a single SQL constant.
+- Closed `sql_choice` fragments for same-row-type Spanner SQL variants,
+  including mutually exclusive predicates and column choices, with selected
+  bind filtering. Required TIMESTAMP builder values use `time.Time`. Open
+  runtime SQL holes, row-shape-changing choices, BigQuery optional variants
+  and row-count DML variants remain outside this preview.
 - Spanner `table` and `index` shorthand query generation with deterministic
   `order_by: key` by default and opt-out `order_by: none`.
 - Spanner write helper generation for mutation and DML surfaces, including
   update column masks.
+- Preview mutation-count intervals in `explain-plan` and `plan-report`, explicit
+  per-API facts/cardinality and index snapshots, shared live regular-index facts,
+  and opt-in one-row fixture measurement with CommitStats. Count-only CEL
+  contracts can evaluate Mutation-only writes independently of SQL PLAN status.
 - External BigQuery bindings for `EXTERNAL_QUERY` and Spanner external dataset
   modeling as reviewable analyzer inputs.
 - Analyzer parameter type declarations via `queries[].params`, including
@@ -37,7 +50,8 @@ deliberate deferrals.
 - Experimental external plan contract files with canonical `target` IDs,
   exactly one rule mode per entry (`use`, `forbid`, or `cel`), normalized
   operator-family checks, normalized topology fields, raw QueryPlan CEL for
-  advanced cases, and PLAN-only scope.
+  advanced cases, and PLAN-only structural scope. Explicit mutation-count
+  measurement is a separate opt-in execution path.
 - Plan normalization (operator family classification, operator topology,
   plan digests) and contract evaluation live in the
   `github.com/apstndb/spanalyzer/plancontract` nested Go module, which

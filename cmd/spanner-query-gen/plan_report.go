@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"github.com/apstndb/spanemuboost"
 	"github.com/apstndb/spannerplan/plantree/reference"
 	"github.com/cloudspannerecosystem/memefish"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -35,9 +37,17 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("spanner-query-gen plan-report", flag.ContinueOnError)
 	fs.SetOutput(flagOutput(args, stdout, stderr))
 	configPath := fs.String("config", "spanner-query-gen.yaml", "query code generation config file")
+	seekTarget := fs.String("seek-compare", "", "compare SEEKABLE_KEY_SIZE for one registered query name or target ID")
+	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered SELECT")
+	indexTable := fs.String("index-table", "", "table name or alias to vary for --index-compare on a join")
+	seekSizes := fs.String("seekable-key-sizes", "", "comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)")
 	output := fs.String("output", "markdown", "report output format: markdown, yaml, or json")
+	summary := fs.Bool("summary", false, "emit a lightweight JSON/YAML summary without rendered plans, SQL, or operator graphs")
 	backend := fs.String("backend", "omni", "runtime backend: omni")
+	dropCreatedDatabases := fs.Bool("drop-created-databases", false, "drop databases created by this command when closing clients; default retains random databases on attached endpoints")
+	runtimeTargets := fs.String("runtime-targets", "", "runtime target registry file for cold starts; default uses pins bundled with this binary")
 	renderFormat := fs.String("format", "current", "spannerplan tree format: current, traditional, or compact")
+	annotate := fs.String("annotate", "", "rendered annotation: seekability (k/N compares backend width with schema key width; prefix coverage is separate)")
 	wrapWidth := fs.Int("wrap-width", 0, "maximum rendered plan width; 0 disables wrapping")
 	stable := fs.Bool("stable", false, "omit volatile metadata from report output")
 	optimizerVersion := fs.String("optimizer-version", "", "Spanner optimizer version to pass to AnalyzeQuery")
@@ -48,6 +58,9 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	requireOptimizerPinning := fs.Bool("require-optimizer-pinning", false, "fail when optimizer version or statistics package is not pinned")
 	contractsPath := fs.String("contracts", "", "experimental plan contracts YAML file")
 	checkContracts := fs.Bool("check", false, "evaluate --contracts and fail when a contract is violated")
+	mutationFacts := fs.String("mutation-facts-file", "", "JSON one-row scenarios keyed by write name and API")
+	mutationIndexes := fs.String("mutation-indexes-file", "", "JSON complete regular-index snapshots keyed by catalog")
+	measureMutationCounts := fs.Bool("measure-mutation-counts", false, "commit explicit one-row scenarios only in command-created fixture databases and check CommitStats against intervals")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -57,11 +70,38 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
+	comparisonTarget := strings.TrimSpace(*seekTarget)
+	if comparisonTarget == "" && *seekSizes != "" {
+		return fmt.Errorf("--seekable-key-sizes requires --seek-compare")
+	}
+	if *indexTable != "" && *indexTarget == "" {
+		return fmt.Errorf("--index-table requires --index-compare")
+	}
+	if *indexTarget != "" && (comparisonTarget != "" || *measureMutationCounts) {
+		return fmt.Errorf("--index-compare is incompatible with --seek-compare and mutation measurement")
+	}
+	var explicitSeekSizes []int
+	if comparisonTarget != "" {
+		if *measureMutationCounts {
+			return fmt.Errorf("--seek-compare cannot measure mutations")
+		}
+		var err error
+		explicitSeekSizes, err = parseSeekableKeySizes(*seekSizes)
+		if err != nil {
+			return err
+		}
+	}
+	if *summary && *output != "json" && *output != "yaml" {
+		return fmt.Errorf("--summary requires --output json or yaml")
+	}
 	if strings.ToLower(strings.TrimSpace(*backend)) != "omni" {
 		return fmt.Errorf("unsupported --backend %q; use omni", *backend)
 	}
 	if *checkContracts && strings.TrimSpace(*contractsPath) == "" {
 		return fmt.Errorf("--check requires --contracts")
+	}
+	if strings.TrimSpace(*annotate) != "" && strings.TrimSpace(*annotate) != "seekability" {
+		return fmt.Errorf("unsupported --annotate %q; use seekability", *annotate)
 	}
 	format, err := reference.ParseFormat(*renderFormat)
 	if err != nil {
@@ -96,17 +136,52 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	plan, err := querygen.BuildQueryCodegenPlan(config, baseDir)
+	plan := querygen.BuildQueryCodegenReportPlan(config, baseDir)
+	mutationInputs, mutationInputDigests, err := readQuerygenMutationInputs(baseDir, *mutationFacts, *mutationIndexes)
 	if err != nil {
 		return err
 	}
+	if *measureMutationCounts {
+		if len(mutationInputs.Writes) == 0 {
+			return fmt.Errorf("--measure-mutation-counts requires explicit scenarios in --mutation-facts-file")
+		}
+		for name, methods := range mutationInputs.Writes {
+			if len(methods) == 0 {
+				return fmt.Errorf("write %s has no measurement scenarios", name)
+			}
+		}
+	}
+	if err := querygen.RefinePlanMutationCounts(plan, config, baseDir, mutationInputs); err != nil {
+		return err
+	}
+
+	if *indexTarget != "" {
+		if err := prepareIndexComparison(config, plan, baseDir, *indexTarget, *indexTable); err != nil {
+			return err
+		}
+	}
+	var seekComparison *seekComparisonOptions
+	if comparisonTarget != "" {
+		seekComparison, err = prepareSeekComparison(config, plan, comparisonTarget, explicitSeekSizes)
+		if err != nil {
+			return err
+		}
+	}
+
 	report, err := buildPlanReport(context.Background(), config, plan, baseDir, planReportOptions{
-		Backend:    strings.ToLower(strings.TrimSpace(*backend)),
-		Format:     format,
-		RenderMode: reference.RenderModePlan,
-		WrapWidth:  *wrapWidth,
-		Stable:     *stable,
-		Identity:   identity,
+		SeekComparison:        seekComparison,
+		MutationInputs:        mutationInputs,
+		MeasureMutationCounts: *measureMutationCounts,
+		Backend:               strings.ToLower(strings.TrimSpace(*backend)),
+		Format:                format,
+		RenderMode:            reference.RenderModePlan,
+		WrapWidth:             *wrapWidth,
+		AnnotateSeekability:   strings.TrimSpace(*annotate) == "seekability",
+		Stable:                *stable,
+		Summary:               *summary,
+		DropCreatedDatabases:  *dropCreatedDatabases,
+		RuntimeTargets:        *runtimeTargets,
+		Identity:              identity,
 		Optimizer: planReportOptimizerEnvironment{
 			Version:           strings.TrimSpace(*optimizerVersion),
 			StatisticsPackage: strings.TrimSpace(*optimizerStatisticsPackage),
@@ -115,7 +190,10 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	report.IndexComparisonTarget = *indexTarget
 	report.Input.ConfigSHA256 = configDigest
+	report.Input.MutationFactsSHA256 = mutationInputDigests["facts"]
+	report.Input.MutationIndexesSHA256 = mutationInputDigests["indexes"]
 	if strings.TrimSpace(*contractsPath) != "" {
 		if err := applyPlanContracts(&report, contracts); err != nil {
 			return err
@@ -131,6 +209,21 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	}
 	if err := writePlanReport(stdout, *output, report); err != nil {
 		return err
+	}
+	var operationErrors []error
+	for _, warning := range report.Warnings {
+		if warning.ID == "mutation-count-measurement-failed" {
+			operationErrors = append(operationErrors, fmt.Errorf("mutation count measurement failed: %s", warning.Message))
+		}
+		if warning.ID == "mutation-index-snapshot-rejected" {
+			operationErrors = append(operationErrors, fmt.Errorf("mutation index snapshot rejected: %s", warning.Message))
+		}
+		if warning.ID == "plan-report-cleanup-error" {
+			operationErrors = append(operationErrors, fmt.Errorf("plan-report cleanup failed: %s", warning.Message))
+		}
+	}
+	if len(operationErrors) > 0 {
+		return errors.Join(operationErrors...)
 	}
 	if *requireTargets && report.Status == planReportStatusNoTargets {
 		return fmt.Errorf("plan-report found no Spanner query targets")
@@ -149,13 +242,20 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 }
 
 type planReportOptions struct {
-	Backend    string
-	Format     reference.Format
-	RenderMode reference.RenderMode
-	WrapWidth  int
-	Stable     bool
-	Identity   planReportBackendIdentity
-	Optimizer  planReportOptimizerEnvironment
+	SeekComparison        *seekComparisonOptions
+	MutationInputs        querygen.MutationCountInputs
+	MeasureMutationCounts bool
+	AnnotateSeekability   bool
+	Backend               string
+	Format                reference.Format
+	RenderMode            reference.RenderMode
+	WrapWidth             int
+	Stable                bool
+	Summary               bool
+	DropCreatedDatabases  bool
+	RuntimeTargets        string
+	Identity              planReportBackendIdentity
+	Optimizer             planReportOptimizerEnvironment
 }
 
 const (
@@ -167,14 +267,14 @@ const (
 	planContractStatusNotEvaluated = plancontract.StatusNotEvaluated
 
 	planReportVersionV1Alpha      = "v1alpha-plan-report-v1"
-	planReportOperatorTreeVersion = "v1alpha.3"
+	planReportOperatorTreeVersion = "v1alpha.4"
 
 	planReportIdentitySourceRuntimeTargets     = "runtime_targets"
 	planReportIdentitySourceManual             = "manual"
 	planReportIdentitySourceExternalUnverified = "external_unverified"
 	planReportFamilyMappingVersion             = "v1alpha.2"
 	planContractFileVersionV1Alpha             = plancontract.FileVersionV1Alpha
-	planContractEvaluatorVersionV1             = plancontract.EvaluatorVersionV1
+	planContractEvaluatorVersion               = plancontract.CurrentEvaluatorVersion
 	planContractStabilityNormalized            = plancontract.StabilityNormalized
 	planContractStabilityRawPlan               = plancontract.StabilityRawPlan
 
@@ -186,6 +286,7 @@ const (
 	planContractFailureKindClassificationUnknown = plancontract.FailureKindClassificationUnknown
 	planContractReasonTargetNotFound             = plancontract.ReasonTargetNotFound
 	planContractReasonTargetError                = plancontract.ReasonTargetError
+	planContractReasonEvaluationError            = plancontract.ReasonEvaluationError
 )
 
 const (
@@ -194,31 +295,36 @@ const (
 )
 
 type planReport struct {
-	ReportVersion       string                         `json:"report_version" yaml:"report_version"`
-	Status              string                         `json:"status" yaml:"status"`
-	Backend             string                         `json:"backend" yaml:"backend"`
-	Input               planReportInput                `json:"input" yaml:"input"`
-	PlanSource          planReportPlanSource           `json:"plan_source" yaml:"plan_source"`
-	BackendIdentity     planReportBackendIdentity      `json:"backend_identity" yaml:"backend_identity"`
-	Normalization       planReportNormalization        `json:"normalization" yaml:"normalization"`
-	TargetSummary       planReportTargetSummary        `json:"target_summary" yaml:"target_summary"`
-	Format              string                         `json:"format" yaml:"format"`
-	RenderMode          string                         `json:"render_mode" yaml:"render_mode"`
-	Stable              bool                           `json:"stable" yaml:"stable"`
-	Queries             []planReportQuery              `json:"queries" yaml:"queries"`
-	ContractEvalMode    string                         `json:"contract_evaluation_mode" yaml:"contract_evaluation_mode"`
-	ContractFileVersion string                         `json:"contract_file_version,omitempty" yaml:"contract_file_version,omitempty"`
-	ContractEvaluator   string                         `json:"contract_evaluator_version,omitempty" yaml:"contract_evaluator_version,omitempty"`
-	ContractEvaluations []planContractEvaluation       `json:"contract_evaluations,omitempty" yaml:"contract_evaluations,omitempty"`
-	ContractSummary     *planContractEvaluationSummary `json:"contract_summary,omitempty" yaml:"contract_summary,omitempty"`
-	Warnings            []planReportDiagnostic         `json:"warnings" yaml:"warnings"`
-	Optimizer           planReportOptimizer            `json:"optimizer" yaml:"optimizer"`
+	IndexComparisonTarget  string                         `json:"index_comparison_target,omitempty" yaml:"index_comparison_target,omitempty"`
+	Summary                bool                           `json:"-" yaml:"-"`
+	ReportVersion          string                         `json:"report_version" yaml:"report_version"`
+	Status                 string                         `json:"status" yaml:"status"`
+	Backend                string                         `json:"backend" yaml:"backend"`
+	CreatedDatabaseCleanup string                         `json:"created_database_cleanup,omitempty" yaml:"created_database_cleanup,omitempty"`
+	Input                  planReportInput                `json:"input" yaml:"input"`
+	PlanSource             planReportPlanSource           `json:"plan_source" yaml:"plan_source"`
+	BackendIdentity        planReportBackendIdentity      `json:"backend_identity" yaml:"backend_identity"`
+	Normalization          planReportNormalization        `json:"normalization" yaml:"normalization"`
+	TargetSummary          planReportTargetSummary        `json:"target_summary" yaml:"target_summary"`
+	Format                 string                         `json:"format" yaml:"format"`
+	RenderMode             string                         `json:"render_mode" yaml:"render_mode"`
+	Stable                 bool                           `json:"stable" yaml:"stable"`
+	Queries                []planReportQuery              `json:"queries" yaml:"queries"`
+	ContractEvalMode       string                         `json:"contract_evaluation_mode" yaml:"contract_evaluation_mode"`
+	ContractFileVersion    string                         `json:"contract_file_version,omitempty" yaml:"contract_file_version,omitempty"`
+	ContractEvaluator      string                         `json:"contract_evaluator_version,omitempty" yaml:"contract_evaluator_version,omitempty"`
+	ContractEvaluations    []planContractEvaluation       `json:"contract_evaluations,omitempty" yaml:"contract_evaluations,omitempty"`
+	ContractSummary        *planContractEvaluationSummary `json:"contract_summary,omitempty" yaml:"contract_summary,omitempty"`
+	Warnings               []planReportDiagnostic         `json:"warnings" yaml:"warnings"`
+	Optimizer              planReportOptimizer            `json:"optimizer" yaml:"optimizer"`
 }
 
 type planReportInput struct {
-	ConfigSHA256       string `json:"config_sha256,omitempty" yaml:"config_sha256,omitempty"`
-	ContractFileSHA256 string `json:"contract_file_sha256,omitempty" yaml:"contract_file_sha256,omitempty"`
-	ContractFilePath   string `json:"contract_file_path,omitempty" yaml:"contract_file_path,omitempty"`
+	MutationFactsSHA256   string `json:"mutation_facts_sha256,omitempty" yaml:"mutation_facts_sha256,omitempty"`
+	MutationIndexesSHA256 string `json:"mutation_indexes_sha256,omitempty" yaml:"mutation_indexes_sha256,omitempty"`
+	ConfigSHA256          string `json:"config_sha256,omitempty" yaml:"config_sha256,omitempty"`
+	ContractFileSHA256    string `json:"contract_file_sha256,omitempty" yaml:"contract_file_sha256,omitempty"`
+	ContractFilePath      string `json:"contract_file_path,omitempty" yaml:"contract_file_path,omitempty"`
 }
 
 type planReportPlanSource struct {
@@ -235,6 +341,7 @@ type planReportBackendIdentity struct {
 }
 
 type planReportNormalization struct {
+	AccessPathsVersion           string                     `json:"access_paths_version" yaml:"access_paths_version"`
 	OperatorTreeVersion          string                     `json:"operator_tree_version" yaml:"operator_tree_version"`
 	OperatorFamilyMappingVersion string                     `json:"operator_family_mapping_version" yaml:"operator_family_mapping_version"`
 	CELInputDefaults             planReportCELInputDefaults `json:"cel_input_defaults" yaml:"cel_input_defaults"`
@@ -263,50 +370,60 @@ type planReportExcludedTarget struct {
 }
 
 type planReportQuery struct {
-	TargetID              string                   `json:"target_id" yaml:"target_id"`
-	Name                  string                   `json:"name" yaml:"name"`
-	Catalog               string                   `json:"catalog" yaml:"catalog"`
-	Scope                 string                   `json:"scope,omitempty" yaml:"scope,omitempty"`
-	Kind                  string                   `json:"kind" yaml:"kind"`
-	Status                string                   `json:"status" yaml:"status"`
-	SQL                   string                   `json:"sql,omitempty" yaml:"sql,omitempty"`
-	SQLSHA256             string                   `json:"sql_sha256,omitempty" yaml:"sql_sha256,omitempty"`
-	DDLSHA256             string                   `json:"ddl_sha256,omitempty" yaml:"ddl_sha256,omitempty"`
-	ProtoDescriptorSHA256 string                   `json:"proto_descriptor_sha256,omitempty" yaml:"proto_descriptor_sha256,omitempty"`
-	OperatorTreeSHA256    string                   `json:"operator_tree_sha256,omitempty" yaml:"operator_tree_sha256,omitempty"`
-	OperatorFamilies      []string                 `json:"operator_families,omitempty" yaml:"operator_families,omitempty"`
-	OperatorFamilyCounts  map[string]int           `json:"operator_family_counts,omitempty" yaml:"operator_family_counts,omitempty"`
-	NormalizedOperators   []planReportOperator     `json:"normalized_operators,omitempty" yaml:"normalized_operators,omitempty"`
-	OperatorEdges         []planReportOperatorEdge `json:"operator_edges,omitempty" yaml:"operator_edges,omitempty"`
-	Plan                  string                   `json:"plan,omitempty" yaml:"plan,omitempty"`
-	Error                 string                   `json:"error,omitempty" yaml:"error,omitempty"`
-	OptimizerNotPinned    bool                     `json:"optimizer_not_pinned,omitempty" yaml:"optimizer_not_pinned,omitempty"`
-	PlanEnvironmentNotes  []string                 `json:"plan_environment_notes,omitempty" yaml:"plan_environment_notes,omitempty"`
-	ClassificationNotes   []planReportDiagnostic   `json:"classification_warnings,omitempty" yaml:"classification_warnings,omitempty"`
-	RawPlan               *spannerpb.QueryPlan     `json:"-" yaml:"-"`
+	MutationCounts        map[string]spanalyzer.MutationCountReport `json:"mutation_counts,omitempty" yaml:"mutation_counts,omitempty"`
+	MutationCountError    string                                    `json:"mutation_count_error,omitempty" yaml:"mutation_count_error,omitempty"`
+	Variant               *querygen.QueryCodegenPlanQueryVariant    `json:"variant,omitempty" yaml:"variant,omitempty"`
+	SeekComparison        *planReportSeekComparison                 `json:"seek_comparison,omitempty" yaml:"seek_comparison,omitempty"`
+	TargetID              string                                    `json:"target_id" yaml:"target_id"`
+	Name                  string                                    `json:"name" yaml:"name"`
+	Catalog               string                                    `json:"catalog" yaml:"catalog"`
+	Scope                 string                                    `json:"scope,omitempty" yaml:"scope,omitempty"`
+	Kind                  string                                    `json:"kind" yaml:"kind"`
+	Status                string                                    `json:"status" yaml:"status"`
+	SQL                   string                                    `json:"sql,omitempty" yaml:"sql,omitempty"`
+	SQLSHA256             string                                    `json:"sql_sha256,omitempty" yaml:"sql_sha256,omitempty"`
+	DDLSHA256             string                                    `json:"ddl_sha256,omitempty" yaml:"ddl_sha256,omitempty"`
+	ProtoDescriptorSHA256 string                                    `json:"proto_descriptor_sha256,omitempty" yaml:"proto_descriptor_sha256,omitempty"`
+	OperatorTreeSHA256    string                                    `json:"operator_tree_sha256,omitempty" yaml:"operator_tree_sha256,omitempty"`
+	OperatorFamilies      []string                                  `json:"operator_families,omitempty" yaml:"operator_families,omitempty"`
+	OperatorFamilyCounts  map[string]int                            `json:"operator_family_counts,omitempty" yaml:"operator_family_counts,omitempty"`
+	NormalizedOperators   []planReportOperator                      `json:"normalized_operators,omitempty" yaml:"normalized_operators,omitempty"`
+	OperatorEdges         []planReportOperatorEdge                  `json:"operator_edges,omitempty" yaml:"operator_edges,omitempty"`
+	AccessPaths           []planReportAccessPath                    `json:"access_paths,omitempty" yaml:"access_paths,omitempty"`
+	Plan                  string                                    `json:"plan,omitempty" yaml:"plan,omitempty"`
+	Error                 string                                    `json:"error,omitempty" yaml:"error,omitempty"`
+	OptimizerNotPinned    bool                                      `json:"optimizer_not_pinned,omitempty" yaml:"optimizer_not_pinned,omitempty"`
+	PlanEnvironmentNotes  []string                                  `json:"plan_environment_notes,omitempty" yaml:"plan_environment_notes,omitempty"`
+	ClassificationNotes   []planReportDiagnostic                    `json:"classification_warnings,omitempty" yaml:"classification_warnings,omitempty"`
+	RawPlan               *spannerpb.QueryPlan                      `json:"-" yaml:"-"`
 }
 
 type serializedPlanReportQuery struct {
-	TargetID              string                 `json:"target_id" yaml:"target_id"`
-	Name                  string                 `json:"name" yaml:"name"`
-	Catalog               string                 `json:"catalog" yaml:"catalog"`
-	Scope                 string                 `json:"scope,omitempty" yaml:"scope,omitempty"`
-	Kind                  string                 `json:"kind" yaml:"kind"`
-	Status                string                 `json:"status" yaml:"status"`
-	SQL                   string                 `json:"sql,omitempty" yaml:"sql,omitempty"`
-	SQLSHA256             string                 `json:"sql_sha256,omitempty" yaml:"sql_sha256,omitempty"`
-	DDLSHA256             string                 `json:"ddl_sha256,omitempty" yaml:"ddl_sha256,omitempty"`
-	ProtoDescriptorSHA256 string                 `json:"proto_descriptor_sha256,omitempty" yaml:"proto_descriptor_sha256,omitempty"`
-	OperatorTreeSHA256    string                 `json:"operator_tree_sha256,omitempty" yaml:"operator_tree_sha256,omitempty"`
-	OperatorFamilies      []string               `json:"operator_families,omitempty" yaml:"operator_families,omitempty"`
-	OperatorFamilyCounts  map[string]int         `json:"operator_family_counts,omitempty" yaml:"operator_family_counts,omitempty"`
-	NormalizedOperators   []planReportOperator   `json:"normalized_operators,omitempty" yaml:"normalized_operators,omitempty"`
-	OperatorEdges         interface{}            `json:"operator_edges,omitempty" yaml:"operator_edges,omitempty"`
-	Plan                  string                 `json:"plan,omitempty" yaml:"plan,omitempty"`
-	Error                 string                 `json:"error,omitempty" yaml:"error,omitempty"`
-	OptimizerNotPinned    bool                   `json:"optimizer_not_pinned,omitempty" yaml:"optimizer_not_pinned,omitempty"`
-	PlanEnvironmentNotes  []string               `json:"plan_environment_notes,omitempty" yaml:"plan_environment_notes,omitempty"`
-	ClassificationNotes   []planReportDiagnostic `json:"classification_warnings,omitempty" yaml:"classification_warnings,omitempty"`
+	MutationCounts        map[string]spanalyzer.MutationCountReport `json:"mutation_counts,omitempty" yaml:"mutation_counts,omitempty"`
+	MutationCountError    string                                    `json:"mutation_count_error,omitempty" yaml:"mutation_count_error,omitempty"`
+	Variant               *querygen.QueryCodegenPlanQueryVariant    `json:"variant,omitempty" yaml:"variant,omitempty"`
+	SeekComparison        *planReportSeekComparison                 `json:"seek_comparison,omitempty" yaml:"seek_comparison,omitempty"`
+	TargetID              string                                    `json:"target_id" yaml:"target_id"`
+	Name                  string                                    `json:"name" yaml:"name"`
+	Catalog               string                                    `json:"catalog" yaml:"catalog"`
+	Scope                 string                                    `json:"scope,omitempty" yaml:"scope,omitempty"`
+	Kind                  string                                    `json:"kind" yaml:"kind"`
+	Status                string                                    `json:"status" yaml:"status"`
+	SQL                   string                                    `json:"sql,omitempty" yaml:"sql,omitempty"`
+	SQLSHA256             string                                    `json:"sql_sha256,omitempty" yaml:"sql_sha256,omitempty"`
+	DDLSHA256             string                                    `json:"ddl_sha256,omitempty" yaml:"ddl_sha256,omitempty"`
+	ProtoDescriptorSHA256 string                                    `json:"proto_descriptor_sha256,omitempty" yaml:"proto_descriptor_sha256,omitempty"`
+	OperatorTreeSHA256    string                                    `json:"operator_tree_sha256,omitempty" yaml:"operator_tree_sha256,omitempty"`
+	OperatorFamilies      []string                                  `json:"operator_families,omitempty" yaml:"operator_families,omitempty"`
+	OperatorFamilyCounts  map[string]int                            `json:"operator_family_counts,omitempty" yaml:"operator_family_counts,omitempty"`
+	NormalizedOperators   []planReportOperator                      `json:"normalized_operators,omitempty" yaml:"normalized_operators,omitempty"`
+	OperatorEdges         interface{}                               `json:"operator_edges,omitempty" yaml:"operator_edges,omitempty"`
+	AccessPaths           interface{}                               `json:"access_paths,omitempty" yaml:"access_paths,omitempty"`
+	Plan                  string                                    `json:"plan,omitempty" yaml:"plan,omitempty"`
+	Error                 string                                    `json:"error,omitempty" yaml:"error,omitempty"`
+	OptimizerNotPinned    bool                                      `json:"optimizer_not_pinned,omitempty" yaml:"optimizer_not_pinned,omitempty"`
+	PlanEnvironmentNotes  []string                                  `json:"plan_environment_notes,omitempty" yaml:"plan_environment_notes,omitempty"`
+	ClassificationNotes   []planReportDiagnostic                    `json:"classification_warnings,omitempty" yaml:"classification_warnings,omitempty"`
 }
 
 func (q planReportQuery) MarshalJSON() ([]byte, error) {
@@ -318,15 +435,24 @@ func (q planReportQuery) MarshalYAML() (interface{}, error) {
 }
 
 func (q planReportQuery) serialized() serializedPlanReportQuery {
-	var operatorEdges interface{}
+	var operatorEdges, accessPaths interface{}
 	if q.Status == "ok" {
 		edges := q.OperatorEdges
 		if edges == nil {
 			edges = []planReportOperatorEdge{}
 		}
 		operatorEdges = edges
+		paths := q.AccessPaths
+		if paths == nil {
+			paths = []planReportAccessPath{}
+		}
+		accessPaths = paths
 	}
 	return serializedPlanReportQuery{
+		MutationCounts:        q.MutationCounts,
+		MutationCountError:    q.MutationCountError,
+		Variant:               q.Variant,
+		SeekComparison:        q.SeekComparison,
 		TargetID:              q.TargetID,
 		Name:                  q.Name,
 		Catalog:               q.Catalog,
@@ -342,6 +468,7 @@ func (q planReportQuery) serialized() serializedPlanReportQuery {
 		OperatorFamilyCounts:  q.OperatorFamilyCounts,
 		NormalizedOperators:   q.NormalizedOperators,
 		OperatorEdges:         operatorEdges,
+		AccessPaths:           accessPaths,
 		Plan:                  q.Plan,
 		Error:                 q.Error,
 		OptimizerNotPinned:    q.OptimizerNotPinned,
@@ -357,8 +484,8 @@ type planReportOptimizer = plancontract.Optimizer
 type planReportOptimizerEnvironment = plancontract.OptimizerEnvironment
 type planReportOptimizerEffective = plancontract.OptimizerEffective
 
-func buildPlanReport(ctx context.Context, config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir string, opts planReportOptions) (planReport, error) {
-	if !planReportNeedsRuntime(config, plan) {
+func buildPlanReport(ctx context.Context, config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir string, opts planReportOptions) (report planReport, err error) {
+	if !planReportNeedsRuntime(config, plan) && !opts.MeasureMutationCounts {
 		opts.Identity = attachedPlanReportIdentity(emptyDefault(opts.Backend, "omni"), opts.Identity)
 		return buildPlanReportWithRuntime(ctx, config, plan, baseDir, opts, nil)
 	}
@@ -368,7 +495,9 @@ func buildPlanReport(ctx context.Context, config querygen.QueryCodegenConfig, pl
 	}
 	if selected.Close {
 		defer func() {
-			_ = closePlanReportRuntime(selected.Runtime)
+			if closeErr := closePlanReportRuntime(selected.Runtime); closeErr != nil {
+				report.Warnings = append(report.Warnings, planReportDiagnostic{ID: "plan-report-cleanup-error", Message: fmt.Sprintf("close runtime: %v", closeErr)})
+			}
 		}()
 	}
 	opts.Identity = selected.Identity
@@ -382,6 +511,9 @@ func planReportNeedsRuntime(config querygen.QueryCodegenConfig, plan *querygen.Q
 	schemas := queryCodegenSchemasByName(config.Schemas)
 	configQueries := queryCodegenQueriesByName(config.Queries)
 	for _, query := range plan.Queries {
+		if query.PlanningError != "" || query.ReportSkipReason != "" {
+			continue
+		}
 		configQuery := configQueries[query.Name]
 		catalog := query.Catalog
 		if !planReportFederatedQueryIsZero(configQuery.Federated) {
@@ -396,14 +528,23 @@ func planReportNeedsRuntime(config querygen.QueryCodegenConfig, plan *querygen.Q
 }
 
 func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir string, opts planReportOptions, runtime spanemuboost.RuntimeHandle) (planReport, error) {
-	report := planReport{
-		ReportVersion:    planReportVersionV1Alpha,
-		Status:           planReportStatusOK,
-		Backend:          opts.Backend,
-		Format:           string(opts.Format),
-		RenderMode:       string(opts.RenderMode),
-		Stable:           opts.Stable,
-		ContractEvalMode: planContractEvaluationModeNone,
+	open := func(ctx context.Context, runtime spanemuboost.RuntimeHandle, schema querygen.QueryCodegenSchema, baseDir string, descriptors *spanalyzer.ProtoDescriptorSet, optimizer planReportOptimizer) (planReportAnalyzer, error) {
+		return openPlanReportAnalyzer(ctx, runtime, schema, baseDir, descriptors, optimizer, opts.DropCreatedDatabases)
+	}
+	return buildPlanReportWithAnalyzer(ctx, config, plan, baseDir, opts, runtime, open)
+}
+
+func buildPlanReportWithAnalyzer(ctx context.Context, config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir string, opts planReportOptions, runtime spanemuboost.RuntimeHandle, open planReportOpenAnalyzer) (report planReport, err error) {
+	report = planReport{
+		ReportVersion:          planReportVersionV1Alpha,
+		Status:                 planReportStatusOK,
+		Backend:                opts.Backend,
+		CreatedDatabaseCleanup: "retain",
+		Format:                 string(opts.Format),
+		RenderMode:             string(opts.RenderMode),
+		Stable:                 opts.Stable,
+		Summary:                opts.Summary,
+		ContractEvalMode:       planContractEvaluationModeNone,
 		PlanSource: planReportPlanSource{
 			Backend:    opts.Backend,
 			API:        "analyze_query",
@@ -422,27 +563,51 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 		Warnings:  []planReportDiagnostic{},
 		Optimizer: planReportResolvedOptimizer(opts.Optimizer),
 	}
+	if opts.DropCreatedDatabases {
+		report.CreatedDatabaseCleanup = "drop_created"
+	}
 	if opts.Identity.Kind != "" {
 		report.BackendIdentity = opts.Identity
 	}
 	schemas := queryCodegenSchemasByName(config.Schemas)
 	configQueries := queryCodegenQueriesByName(config.Queries)
-	clientsBySource := map[string]*spanemuboost.Clients{}
+	writesByName := map[string]querygen.QueryCodegenPlanWrite{}
+	for _, write := range plan.Writes {
+		writesByName[write.Name] = write
+	}
+	countModels := map[string]*spanalyzer.MutationCountAnalyzer{}
+	countModelLoaded := map[string]bool{}
+	countModelErrors := map[string]error{}
+	measurementAttempted := map[string]bool{}
+	clientsBySource := map[string]planReportAnalyzer{}
+	openErrorsBySource := map[string]error{}
+	scanTargetsBySource := map[string][]plancontract.ScanTarget{}
+	scanTargetErrorsBySource := map[string]error{}
 	protoDescriptorsBySource := map[string]*spanalyzer.ProtoDescriptorSet{}
 	protoDescriptorDigestsBySource := map[string]string{}
 	defer func() {
-		for _, clients := range clientsBySource {
-			_ = clients.Close()
+		var sources []string
+		for source := range clientsBySource {
+			sources = append(sources, source)
+		}
+		sort.Strings(sources)
+		for _, source := range sources {
+			if closeErr := clientsBySource[source].Close(); closeErr != nil {
+				report.Warnings = append(report.Warnings, planReportDiagnostic{ID: "plan-report-cleanup-error", Message: fmt.Sprintf("close catalog %s: %v", source, closeErr)})
+			}
 		}
 	}()
 
 	targets := 0
-	for _, query := range plan.Queries {
+	for _, query := range querygen.ExpandPlanReportQueries(plan.Queries) {
 		configQuery := configQueries[query.Name]
 		catalog := query.Catalog
 		sql := query.SQL
 		params := query.Params
 		scope := "query"
+		if query.ReportScope != "" {
+			scope = query.ReportScope
+		}
 		if !planReportFederatedQueryIsZero(configQuery.Federated) {
 			catalog = configQuery.Federated.SpannerSource
 			sql = configQuery.Federated.InnerSQL
@@ -450,7 +615,8 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 			scope = "external_query.inner"
 		}
 		reportQuery := planReportQuery{
-			TargetID:  planReportTargetID(query.Name, scope),
+			Variant:   query.ReportVariant,
+			TargetID:  planReportVariantTargetID(query.Name, scope, query.ReportVariant, query.ReportVariantCanonical),
 			Name:      query.Name,
 			Catalog:   catalog,
 			Scope:     scope,
@@ -458,6 +624,19 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 			Status:    "pending",
 			SQL:       sql,
 			SQLSHA256: planReportDigest(sql),
+		}
+		if opts.SeekComparison != nil && query.ReportVariant != nil {
+			if size, ok := opts.SeekComparison.sizesByLabel[query.ReportVariant.Label]; ok {
+				reportQuery.SeekComparison = &planReportSeekComparison{
+					SourceTargetID: opts.SeekComparison.sourceTargetID,
+					ForceIndex:     opts.SeekComparison.forceIndex,
+					RequestedSize:  size,
+				}
+			}
+		}
+		if scope == "write" {
+			write := writesByName[query.Name]
+			reportQuery.MutationCounts, reportQuery.MutationCountError = write.MutationCounts, write.MutationCountError
 		}
 		report.TargetSummary.IncludedCount++
 		schema, ok := schemas[catalog]
@@ -476,6 +655,19 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 			continue
 		}
 		targets++
+		if query.PlanningError != "" || (query.ReportSkipReason != "" && !opts.MeasureMutationCounts) {
+			if query.PlanningError != "" {
+				reportQuery.Status = "error"
+				reportQuery.Error = query.PlanningError
+				report.TargetSummary.Errors++
+			} else {
+				reportQuery.Status = "skipped"
+				reportQuery.Error = query.ReportSkipReason
+				report.TargetSummary.Skipped++
+			}
+			report.Queries = append(report.Queries, reportQuery)
+			continue
+		}
 		ddlDigest, err := planReportDDLDigest(schema, baseDir)
 		if err != nil {
 			reportQuery.Status = "error"
@@ -511,18 +703,91 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 		if descriptorsLoaded {
 			reportQuery.ProtoDescriptorSHA256 = protoDescriptorDigestsBySource[catalog]
 		}
-		reportQuery.OptimizerNotPinned = !planReportOptimizerEnvironmentPinned(report.Optimizer.Requested)
+		reportQuery.OptimizerNotPinned = !plancontract.OptimizerVersionPinned(report.Optimizer.Requested.Version)
 		if reportQuery.OptimizerNotPinned {
-			reportQuery.PlanEnvironmentNotes = append(reportQuery.PlanEnvironmentNotes, "plan environment does not pin both optimizer version and statistics package to fixed values")
+			reportQuery.PlanEnvironmentNotes = append(reportQuery.PlanEnvironmentNotes, "requested optimizer version is not pinned to a fixed value")
+		}
+		if !plancontract.OptimizerStatisticsPackagePinned(report.Optimizer.Requested.StatisticsPackage) {
+			reportQuery.PlanEnvironmentNotes = append(reportQuery.PlanEnvironmentNotes, "requested optimizer statistics package is not pinned to a fixed value")
+		}
+		if openError := openErrorsBySource[catalog]; openError != nil {
+			reportQuery.Status = "error"
+			reportQuery.Error = openError.Error()
+			report.TargetSummary.Errors++
+			report.Queries = append(report.Queries, reportQuery)
+			continue
 		}
 		clients, ok := clientsBySource[catalog]
 		if !ok {
-			started, err := openPlanReportClients(ctx, runtime, schema, baseDir, descriptors, report.Optimizer)
+			started, err := open(ctx, runtime, schema, baseDir, descriptors, report.Optimizer)
 			if err != nil {
-				return report, fmt.Errorf("open Omni database for catalog %s: %w", catalog, err)
+				openErrorsBySource[catalog] = fmt.Errorf("open Omni database for catalog %s: %w", catalog, err)
+				reportQuery.Status = "error"
+				reportQuery.Error = openErrorsBySource[catalog].Error()
+				report.TargetSummary.Errors++
+				report.Queries = append(report.Queries, reportQuery)
+				continue
 			}
 			clients = started
 			clientsBySource[catalog] = clients
+		}
+		if !countModelLoaded[catalog] {
+			countModelLoaded[catalog] = true
+			var supplied *spanalyzer.MutationCountIndexSnapshot
+			if snapshot, ok := opts.MutationInputs.Catalogs[catalog]; ok {
+				supplied = &snapshot
+			}
+			model, observeErr := planReportObservedIndexModel(ctx, clients, schema, baseDir, supplied)
+			countModels[catalog], countModelErrors[catalog] = model, observeErr
+			if observeErr != nil {
+				warningID := "plan-report-index-observation-error"
+				if supplied != nil {
+					warningID = "mutation-index-snapshot-rejected"
+				}
+				report.Warnings = append(report.Warnings, planReportDiagnostic{ID: warningID, Message: fmt.Sprintf("catalog %s: %v", catalog, observeErr)})
+			}
+			targets, targetErr := planReportSchemaScanTargets(schema, baseDir)
+			if targetErr != nil {
+				scanTargetErrorsBySource[catalog] = targetErr
+			}
+			if model != nil {
+				kept := targets[:0]
+				for _, target := range targets {
+					if target.Kind != "secondary_index" {
+						kept = append(kept, target)
+					}
+				}
+				targets = append(kept, planReportIndexScanTargets(model.IndexCatalog())...)
+			}
+			scanTargetsBySource[catalog] = targets
+		}
+		if targetErr := scanTargetErrorsBySource[catalog]; targetErr != nil {
+			reportQuery.Status = "error"
+			reportQuery.Error = targetErr.Error()
+			report.TargetSummary.Errors++
+			report.Queries = append(report.Queries, reportQuery)
+			continue
+		}
+		if scope == "write" {
+			write := writesByName[query.Name]
+			countErr := applyPlanReportMutationModel(&reportQuery, write, countModels[catalog], countModelErrors[catalog], opts.MutationInputs)
+			if model := countModels[catalog]; model != nil {
+				if opts.MeasureMutationCounts && len(opts.MutationInputs.Writes[write.Name]) > 0 && countErr == nil {
+					measurementAttempted[write.Name] = true
+					runtimeIdentity := report.Backend + "/" + report.BackendIdentity.Version + "@" + report.BackendIdentity.ImageDigest
+					reportQuery.MutationCounts, reportQuery.MutationCountError = measurePlanReportWrite(ctx, clients, model, write, opts.MutationInputs.Writes[write.Name], query, runtimeIdentity, reportQuery.MutationCounts)
+					if reportQuery.MutationCountError != "" {
+						report.Warnings = append(report.Warnings, planReportDiagnostic{ID: "mutation-count-measurement-failed", Message: write.Name + ": " + reportQuery.MutationCountError})
+					}
+				}
+			}
+		}
+		if query.ReportSkipReason != "" {
+			reportQuery.Status = "skipped"
+			reportQuery.Error = query.ReportSkipReason
+			report.TargetSummary.Skipped++
+			report.Queries = append(report.Queries, reportQuery)
+			continue
 		}
 		stmt := spanner.NewStatement(sql)
 		values, err := planReportParamValues(params)
@@ -534,7 +799,15 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 			continue
 		}
 		stmt.Params = values
-		queryPlan, err := clients.Client.Single().AnalyzeQuery(ctx, stmt)
+		queryPlan, err := clients.AnalyzePlan(ctx, stmt, query.Result == "row_count" || query.Result == "row_set")
+		if err != nil && reportQuery.SeekComparison != nil {
+			if rpc, ok := status.FromError(err); ok {
+				reportQuery.SeekComparison.ErrorCode = rpc.Code().String()
+			}
+		}
+		if err == nil && len(queryPlan.GetPlanNodes()) == 0 {
+			err = fmt.Errorf("AnalyzeQuery returned no plan nodes")
+		}
 		if err != nil {
 			reportQuery.Status = "error"
 			reportQuery.Error = err.Error()
@@ -542,16 +815,25 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 			report.Queries = append(report.Queries, reportQuery)
 			continue
 		}
-		rendered, err := reference.RenderTreeTable(queryPlan.GetPlanNodes(), opts.RenderMode, opts.Format, opts.WrapWidth)
-		if err != nil {
-			reportQuery.Status = "error"
-			reportQuery.Error = err.Error()
-			report.TargetSummary.Errors++
-			report.Queries = append(report.Queries, reportQuery)
-			continue
+		normalizedOperators := planReportOperators(queryPlan)
+		operatorEdges := planReportOperatorEdges(queryPlan)
+		accessPaths := planReportAccessPaths(queryPlan, scanTargetsBySource[catalog])
+		annotateScanRelationships(sql, queryPlan, accessPaths)
+		var rendered string
+		if !opts.Summary {
+			rendered, err = renderPlanReportTree(queryPlan, accessPaths, opts)
+			if err != nil {
+				reportQuery.Status = "error"
+				reportQuery.Error = err.Error()
+				report.TargetSummary.Errors++
+				report.Queries = append(report.Queries, reportQuery)
+				continue
+			}
 		}
-		reportQuery.NormalizedOperators = planReportOperators(queryPlan)
-		reportQuery.OperatorEdges = planReportOperatorEdges(queryPlan)
+
+		reportQuery.NormalizedOperators = normalizedOperators
+		reportQuery.OperatorEdges = operatorEdges
+		reportQuery.AccessPaths = accessPaths
 		reportQuery.OperatorFamilies = planReportOperatorFamilies(reportQuery.NormalizedOperators)
 		reportQuery.OperatorFamilyCounts = planReportOperatorFamilyCounts(reportQuery.NormalizedOperators)
 		reportQuery.OperatorTreeSHA256 = planReportOperatorTreeDigest(queryPlan)
@@ -569,6 +851,20 @@ func buildPlanReportWithRuntime(ctx context.Context, config querygen.QueryCodege
 			Message: "no Spanner query targets were available for plan-report",
 		})
 	}
+	// A skipped/error target may precede the first live target for its catalog.
+	// Apply the catalog's final metadata result to all unmeasured writes so a
+	// rejected snapshot cannot survive on a count-only target or CEL input.
+	for i := range report.Queries {
+		query := &report.Queries[i]
+		if query.Scope != "write" || measurementAttempted[query.Name] || !countModelLoaded[query.Catalog] {
+			continue
+		}
+		// Failures are stored on the target; retain the partial report here.
+		_ = applyPlanReportMutationModel(query, writesByName[query.Name], countModels[query.Catalog], countModelErrors[query.Catalog], opts.MutationInputs)
+	}
+	if opts.MeasureMutationCounts {
+		recordUnattemptedPlanReportMeasurements(&report, opts.MutationInputs, measurementAttempted)
+	}
 	return report, nil
 }
 
@@ -578,6 +874,7 @@ func defaultPlanReportNormalization() planReportNormalization {
 		// concrete compatibility markers. Bump them whenever digest inputs or
 		// operator-family semantics change so stored reports are not compared
 		// across different normalization algorithms.
+		AccessPathsVersion:           plancontract.AccessPathNormalizationVersion,
 		OperatorTreeVersion:          planReportOperatorTreeVersion,
 		OperatorFamilyMappingVersion: planReportFamilyMappingVersion,
 		CELInputDefaults: planReportCELInputDefaults{
@@ -595,14 +892,24 @@ func openPlanReportClients(
 	baseDir string,
 	descriptors *spanalyzer.ProtoDescriptorSet,
 	optimizer planReportOptimizer,
+	dropCreatedDatabases bool,
 ) (*spanemuboost.Clients, error) {
 	ddls, err := planReportDDLs(schema, baseDir)
 	if err != nil {
 		return nil, err
 	}
 	options := []spanemuboost.Option{
+		spanemuboost.EnableDatabaseAutoConfigOnly(),
 		spanemuboost.WithRandomDatabaseID(),
 		spanemuboost.WithSetupDDLs(ddls),
+	}
+	// Retention is intentional: random names avoid collisions and attached
+	// endpoints can amortize database-operation costs. The opt-in policy is
+	// limited by spanemuboost to resources created by this OpenClients call.
+	if dropCreatedDatabases {
+		options = append(options, spanemuboost.ForceSchemaTeardown())
+	} else {
+		options = append(options, spanemuboost.SkipSchemaTeardown())
 	}
 	if descriptors != nil {
 		options = append(options, spanemuboost.WithSetupFileDescriptorSet(descriptors.FileDescriptorSet()))
@@ -766,6 +1073,8 @@ func planReportTargetID(queryName, scope string) string {
 	switch planContractScope(scope) {
 	case "external_query.inner":
 		return "query/" + queryName + "#inner"
+	case "write":
+		return "write/" + queryName
 	default:
 		return "query/" + queryName
 	}
@@ -827,9 +1136,10 @@ func planReportParamValues(params []querygen.QueryCodegenParam) (map[string]inte
 	}
 	values := make(map[string]interface{}, len(params))
 	for _, param := range params {
-		// orderby_choice is resolved into a literal SQL fragment during
-		// generation and never becomes a Spanner bind parameter.
-		if strings.EqualFold(strings.TrimSpace(param.Optional), "orderby_choice") {
+		// Choice selectors are resolved into SQL fragments during generation
+		// and never become Spanner bind parameters.
+		switch strings.ToLower(strings.TrimSpace(param.Optional)) {
+		case "orderby_choice", "sql_choice":
 			continue
 		}
 		spec, err := spanalyzer.ParseTypeSpec("param", param.Type)
@@ -871,6 +1181,10 @@ func planReportParamValue(spec *spanalyzer.TypeSpec) (interface{}, error) {
 		return civil.Date{Year: 2026, Month: time.May, Day: 6}, nil
 	case spannerpb.TypeCode_TIMESTAMP:
 		return time.Unix(0, 0).UTC(), nil
+	case spannerpb.TypeCode_JSON:
+		return spanner.NullJSON{Value: map[string]interface{}{"value": 1}, Valid: true}, nil
+	case spannerpb.TypeCode_STRUCT:
+		return planReportGenericParamValue(spec)
 	case spannerpb.TypeCode_ARRAY:
 		return planReportArrayParamValue(spec.ArrayElement)
 	default:
@@ -883,6 +1197,8 @@ func planReportArrayParamValue(element *spanalyzer.TypeSpec) (interface{}, error
 		return nil, fmt.Errorf("nil array element type")
 	}
 	switch element.Code {
+	case spannerpb.TypeCode_STRUCT, spannerpb.TypeCode_NUMERIC, spannerpb.TypeCode_JSON:
+		return planReportGenericParamValue(&spanalyzer.TypeSpec{Code: spannerpb.TypeCode_ARRAY, ArrayElement: element})
 	case spannerpb.TypeCode_BOOL:
 		return []bool{true}, nil
 	case spannerpb.TypeCode_INT64:
@@ -970,6 +1286,10 @@ func applyPlanContracts(report *planReport, contracts planContractsFile) error {
 func planContractReport(report planReport) plancontract.Report {
 	queries := make([]plancontract.Query, 0, len(report.Queries))
 	for _, query := range report.Queries {
+		var accessPaths []plancontract.AccessPath
+		for _, path := range query.AccessPaths {
+			accessPaths = append(accessPaths, path.AccessPath)
+		}
 		queries = append(queries, plancontract.Query{
 			TargetID:              planReportQueryTargetID(query),
 			Name:                  query.Name,
@@ -985,10 +1305,12 @@ func planContractReport(report planReport) plancontract.Report {
 			OperatorFamilyCounts:  query.OperatorFamilyCounts,
 			NormalizedOperators:   query.NormalizedOperators,
 			OperatorEdges:         query.OperatorEdges,
+			AccessPaths:           accessPaths,
 			Error:                 query.Error,
 			OptimizerNotPinned:    query.OptimizerNotPinned,
 			PlanEnvironmentNotes:  query.PlanEnvironmentNotes,
 			ClassificationNotes:   query.ClassificationNotes,
+			MutationCounts:        planContractMutationCounts(query.MutationCounts),
 			RawPlan:               query.RawPlan,
 		})
 	}
@@ -1032,18 +1354,25 @@ func writePlanReport(stdout io.Writer, output string, report planReport) error {
 	if err := validatePlanReportInvariants(report); err != nil {
 		return err
 	}
+	var artifact interface{} = report
+	if report.Summary {
+		if output != "json" && output != "yaml" {
+			return fmt.Errorf("--summary requires --output json or yaml")
+		}
+		artifact = summarizePlanReport(report)
+	}
 	switch output {
 	case "markdown", "md":
 		return writePlanReportMarkdown(stdout, report)
 	case "yaml":
-		data, err := marshalYAMLViaJSON(report)
+		data, err := marshalYAMLViaJSON(artifact)
 		if err != nil {
 			return err
 		}
 		_, err = stdout.Write(data)
 		return err
 	case "json":
-		data, err := marshalIndentedJSON(report)
+		data, err := marshalIndentedJSON(artifact)
 		if err != nil {
 			return err
 		}
@@ -1273,6 +1602,9 @@ func writePlanReportMarkdown(w io.Writer, report planReport) error {
 	fmt.Fprintf(&b, "- Report version: `%s`\n", report.ReportVersion)
 	fmt.Fprintf(&b, "- Status: `%s`\n", report.Status)
 	fmt.Fprintf(&b, "- Backend: `%s`\n", report.Backend)
+	if report.CreatedDatabaseCleanup != "" {
+		fmt.Fprintf(&b, "- Created database cleanup policy: `%s`\n", report.CreatedDatabaseCleanup)
+	}
 	fmt.Fprintf(&b, "- Backend identity source: `%s`\n", report.BackendIdentity.Source)
 	fmt.Fprintf(&b, "- Backend version: `%s`\n", report.BackendIdentity.Version)
 	fmt.Fprintf(&b, "- Backend image digest: `%s`\n", report.BackendIdentity.ImageDigest)
@@ -1303,8 +1635,16 @@ func writePlanReportMarkdown(w io.Writer, report planReport) error {
 		}
 		b.WriteByte('\n')
 	}
+	writeSeekComparisonMarkdown(&b, report.Queries)
+	if report.IndexComparisonTarget != "" {
+		writeIndexComparisonMarkdown(&b, report.Queries)
+	}
 	for _, query := range report.Queries {
-		fmt.Fprintf(&b, "## %s\n\n", query.Name)
+		title := query.Name
+		if query.SeekComparison != nil || (report.IndexComparisonTarget != "" && query.Variant != nil) {
+			title += " (" + query.Variant.Label + ")"
+		}
+		fmt.Fprintf(&b, "## %s\n\n", title)
 		fmt.Fprintf(&b, "- Target ID: `%s`\n", planReportQueryTargetID(query))
 		fmt.Fprintf(&b, "- Catalog: `%s`\n", query.Catalog)
 		if query.Scope != "" {
@@ -1334,6 +1674,7 @@ func writePlanReportMarkdown(w io.Writer, report planReport) error {
 			}
 		}
 		b.WriteByte('\n')
+		writePlanReportMutationCountsMarkdown(&b, query)
 		fmt.Fprintf(&b, "```sql\n%s\n```\n\n", strings.TrimSpace(query.SQL))
 		if query.Error != "" {
 			fmt.Fprintf(&b, "```text\n%s\n```\n\n", query.Error)
@@ -1458,4 +1799,17 @@ func planReportOperatorFamily(node *spannerpb.PlanNode) string {
 
 func planReportOperatorMetadataString(node *spannerpb.PlanNode, key string) string {
 	return plancontract.OperatorMetadataString(node, key)
+}
+
+func planReportVariantTargetID(name, scope string, variant *querygen.QueryCodegenPlanQueryVariant, canonical bool) string {
+	id := planReportTargetID(name, scope)
+	if variant == nil || canonical {
+		return id
+	}
+	suffix := ""
+	if strings.HasSuffix(id, "#inner") {
+		id = strings.TrimSuffix(id, "#inner")
+		suffix = "#inner"
+	}
+	return id + "/variant/" + base64.RawURLEncoding.EncodeToString([]byte(variant.Label)) + suffix
 }

@@ -1,5 +1,77 @@
 # TODO
 
+## Refresh managed transaction statistics (2026-11-30)
+
+- [x] Retain the managed 630-column capture and register the six lock-latency
+  distribution fields.
+- [x] Verify live read/decode and regenerate the analyzer manifest while
+  keeping the common projection at 50 tables and 539 columns.
+
+## Managed vector index options (2026-11-19 JST)
+
+- [x] Recognize the live `VECTOR` index type and preserve round trips for `VECTOR_INDEX` snapshots produced by `FromDDLStatements`.
+- [x] Preserve user-specified vector index options when generating GoogleSQL DDL and omit the three system-optimized tree parameters.
+- [x] Report missing `distance_type` when incomplete catalog rows cannot supply a valid index definition.
+- [x] Compared populated GoogleSQL and PostgreSQL `INDEX_OPTIONS` rows with `GetDatabaseDdl` and reapplied three index definitions per dialect. [Managed measurements](../knowledge/research/runtime-verification/evidence/managed-vector-options-20261120/receipt.json).
+
+## Catalog observation resilience (2026-11-08)
+
+- [x] Bound loader fallback to observed optional compatibility flags and keep
+  failed row decodes out of the final schema.
+- [x] Add column-level comparison deltas and check-only repeated observations.
+- [x] Batch expression-index fixtures and discover partial-batch cleanup state.
+- [x] Preserve current registry, runtime pins and manifest expectations.
+
+## Pending local fixes (2026-11-08)
+
+- [x] Reject user queues explicitly during DDL reconstruction while keeping
+  system-schema objects excluded.
+
+## Inspection feedback (2026-11-08)
+
+- [x] Reproduce the ADD ROW DELETION POLICY input gap against current main and
+  compare folding supported ALTERs with skipping unsupported statements.
+- [x] Fold ADD policy into the existing table metadata, preserving named-schema
+  identity and rejecting missing targets or duplicate policies.
+- [x] Verify inline/ALTER equivalence and fresh-runtime reapplication, and update
+  the supported DDL boundary.
+
+## Repository hardening (2026-11-08)
+
+- [x] Order reconstructed DDL by known object dependencies, including sequence
+  defaults and SQL functions used by views; diagnose cycles deterministically.
+- [x] Verify from-AST and live-metadata reconstruction by applying the exported
+  statements to a fresh pinned runtime database.
+- [x] Document ordering guarantees and preserve partial-schema exports whose
+  external dependencies are intentionally outside the supplied metadata.
+
+## Refresh pinned Omni patches (2026-11-30)
+
+- [x] Pin LTS.3 as the default and r5.2 as the alternative on amd64 and arm64.
+- [x] Capture the LTS.3 catalogs and run both contexts on Linux arm64.
+- [x] LTS.3 passed all three suites. r5.2 passed the query generator and schema
+  reconstruction; the existing Remote Function PLAN failure persists.
+
+## Refresh container runtimes (2026-11-08)
+
+- [x] Upgrade spanemuboost to v0.4.10-alpha.1 and pin Emulator 1.5.59 and
+  default Omni 2026.r4-lts.2, with a pinned Omni 2026.r5.1 selection.
+- [x] Run independent module, Emulator round-trip/drift and both Omni checks;
+  retain runtime identities and document compatibility changes. LTS and the
+  generator pass; r5 Remote Function PLAN failures remain a recorded upstream
+  regression candidate. Expression-index metadata loss in Emulator fails closed
+  during reconstruction.
+
+## Refresh managed catalogs (2026-11-05)
+
+- [x] Register both batch-operation tables and the currently observed query,
+  transaction, lock and split distribution fields, including nullable decoders.
+- [x] Retain current managed captures, update INFORMATION_SCHEMA selection and
+  exact managed/Omni drift expectations, and preserve historical captures.
+- [x] Regenerate the common SYS manifest without inventing cross-engine evidence.
+- [x] Run focused/unit, managed and required repository gates, and prepare the
+  isolated catalog-update branch for the authorized push.
+
 ## Preserve option values (2026-09-23)
 
 - [x] Preserve arrays, escaped strings, and signed numeric literals when

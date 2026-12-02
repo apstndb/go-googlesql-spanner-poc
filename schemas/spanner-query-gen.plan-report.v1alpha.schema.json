@@ -1,5 +1,623 @@
 {
   "$defs": {
+    "access_path": {
+      "additionalProperties": false,
+      "properties": {
+        "base_table": {
+          "description": "Catalog-resolved base table, or empty when unknown.",
+          "type": "string"
+        },
+        "catalog_index_name": {
+          "description": "Resolved physical index name; scan_target retains the backend spelling.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "conditions_complete": {
+          "description": "Observed scan signal; conditions_complete requires an unambiguous wrapper pairing.",
+          "type": "boolean"
+        },
+        "declared_key_count": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "effective_key_columns": {
+          "description": "Schema-derived scan key in index order, including missing base primary key columns. Empty when unknown.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "effective_key_count": {
+          "description": "Schema-derived scan key width; null when unknown.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "filter_index": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "full_scan": {
+          "description": "Observed scan signal; conditions_complete requires an unambiguous wrapper pairing.",
+          "type": "boolean"
+        },
+        "has_residual_condition": {
+          "description": "Observed scan signal; conditions_complete requires an unambiguous wrapper pairing.",
+          "type": "boolean"
+        },
+        "has_search_condition": {
+          "description": "Observed scan signal; conditions_complete requires an unambiguous wrapper pairing.",
+          "type": "boolean"
+        },
+        "has_seek_condition": {
+          "description": "Observed scan signal; conditions_complete requires an unambiguous wrapper pairing.",
+          "type": "boolean"
+        },
+        "has_timestamp_condition": {
+          "description": "Observed scan signal; conditions_complete requires an unambiguous wrapper pairing.",
+          "type": "boolean"
+        },
+        "index_origin": {
+          "description": "Source of regular-index catalog facts.",
+          "enum": [
+            "ddl",
+            "observed_snapshot"
+          ]
+        },
+        "inferred_constraint_selectors": {
+          "description": "Unique managed-index prefix associations, explicitly inferred rather than observed constraint bindings.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "key_columns": {
+          "description": "Catalog key columns in declared key order; empty when schema facts are unavailable.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "leading_equality_prefix": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "managed": {
+          "description": "Whether the observed regular index is managed by the backend.",
+          "type": "boolean"
+        },
+        "null_filtered": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "range_seekable_key_size": {
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "relationship_hint": {
+          "description": "Inferred relationship from PLAN and SQL.",
+          "enum": [
+            "self_join_input",
+            "index_back_join_candidate"
+          ]
+        },
+        "residual_columns": {
+          "description": "Sorted, duplicate-free set of proven column references, not declared key order. Use membership tests against key_columns for key prefixes; empty does not prove no columns when bindings are unavailable.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "residual_conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "description": "Sorted, duplicate-free set of column references proven by this scan's Reference bindings.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "expression": {
+                "description": "Verbatim backend short description; empty when unavailable.",
+                "type": "string"
+              },
+              "index": {
+                "description": "Immediate condition child PlanNode index.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "index",
+              "expression",
+              "columns"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "scan_index": {
+          "description": "Owning Scan PlanNode index.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scan_target": {
+          "description": "Raw scan target identity; empty when unavailable.",
+          "type": "string"
+        },
+        "scan_target_kind": {
+          "description": "Catalog target kind, explicit vector component kind, or unknown.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "scan_type": {
+          "description": "Normalized backend scan type; empty when unavailable.",
+          "type": "string"
+        },
+        "search_conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "description": "Sorted, duplicate-free set of column references proven by this scan's Reference bindings.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "expression": {
+                "description": "Verbatim backend short description; empty when unavailable.",
+                "type": "string"
+              },
+              "index": {
+                "description": "Immediate condition child PlanNode index.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "index",
+              "expression",
+              "columns"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "seek_columns": {
+          "description": "Sorted, duplicate-free set of proven column references, not declared key order. Use membership tests against key_columns for key prefixes; empty does not prove no columns when bindings are unavailable.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "seek_conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "description": "Sorted, duplicate-free set of column references proven by this scan's Reference bindings.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "expression": {
+                "description": "Verbatim backend short description; empty when unavailable.",
+                "type": "string"
+              },
+              "index": {
+                "description": "Immediate condition child PlanNode index.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "index",
+              "expression",
+              "columns"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "seek_key_predicates": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "description": "Scan-bound column when identifiable.",
+                "type": "string"
+              },
+              "condition_index": {
+                "description": "Seek condition root index.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "expression": {
+                "description": "Backend predicate expression.",
+                "type": "string"
+              },
+              "index": {
+                "minimum": -1,
+                "type": "integer"
+              },
+              "key_position": {
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "description": "Classification of this seek conjunct.",
+                "enum": [
+                  "equality",
+                  "range",
+                  "in_list",
+                  "prefix",
+                  "null_point",
+                  "not_null",
+                  "guard",
+                  "unknown"
+                ]
+              },
+              "operator": {
+                "description": "Recognized predicate operator.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "condition_index",
+              "index",
+              "expression",
+              "kind",
+              "operator",
+              "column",
+              "key_position"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "seekable_key_size": {
+          "description": "Raw range-key metadata; empty when unavailable, and zero does not mean no seek.",
+          "type": "string"
+        },
+        "source_index_scan": {
+          "description": "Candidate source index scan node.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stored_columns": {
+          "description": "Catalog stored columns; empty when schema facts are unavailable.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "timestamp_conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "description": "Sorted, duplicate-free set of column references proven by this scan's Reference bindings.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "expression": {
+                "description": "Verbatim backend short description; empty when unavailable.",
+                "type": "string"
+              },
+              "index": {
+                "description": "Immediate condition child PlanNode index.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reference_candidates": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "child_index": {
+                      "description": "PlanNode index at the other end of the matching scalar output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "link_type": {
+                      "description": "Raw ChildLink type, when recorded.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "operator": {
+                      "description": "Raw name of the node carrying the output link.",
+                      "type": "string"
+                    },
+                    "operator_index": {
+                      "description": "PlanNode index carrying the unique matching output link.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reference": {
+                      "description": "Verbatim Reference symbol also listed in unresolved_references.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "scan_target": {
+                      "description": "Raw target name when the matching operator reports a scan target.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "operator_index",
+                    "operator",
+                    "child_index"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "unresolved_references": {
+                "description": "Sorted, duplicate-free backend Reference symbols without a recognized column binding on this scan.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "index",
+              "expression",
+              "columns"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "base_table",
+        "conditions_complete",
+        "declared_key_count",
+        "filter_index",
+        "full_scan",
+        "has_residual_condition",
+        "has_search_condition",
+        "has_seek_condition",
+        "has_timestamp_condition",
+        "key_columns",
+        "null_filtered",
+        "range_seekable_key_size",
+        "residual_columns",
+        "residual_conditions",
+        "scan_index",
+        "scan_target",
+        "scan_target_kind",
+        "scan_type",
+        "search_conditions",
+        "seek_columns",
+        "seek_conditions",
+        "seekable_key_size",
+        "stored_columns",
+        "timestamp_conditions"
+      ],
+      "type": "object"
+    },
     "backend_identity": {
       "additionalProperties": false,
       "allOf": [
@@ -319,15 +937,6 @@
             ]
           },
           "then": {
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "results"
-                  ]
-                }
-              ]
-            },
             "required": [
               "reason"
             ]
@@ -337,7 +946,10 @@
           "if": {
             "properties": {
               "reason": {
-                "const": "target_error"
+                "enum": [
+                  "target_error",
+                  "evaluation_error"
+                ]
               }
             },
             "required": [
@@ -372,11 +984,37 @@
               ]
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "enum": [
+                  "target_not_found",
+                  "target_error"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "results"
+                  ]
+                }
+              ]
+            }
+          }
         }
       ],
       "properties": {
         "error": {
-          "description": "Target availability error when status is not_evaluated because target acquisition failed.",
+          "description": "Target acquisition or runtime contract evaluation error.",
           "minLength": 1,
           "type": "string"
         },
@@ -396,7 +1034,8 @@
           "description": "Reason when status is not_evaluated.",
           "enum": [
             "target_not_found",
-            "target_error"
+            "target_error",
+            "evaluation_error"
           ]
         },
         "results": {
@@ -411,7 +1050,8 @@
           "description": "Resolved target scope.",
           "enum": [
             "query",
-            "external_query.inner"
+            "external_query.inner",
+            "write"
           ]
         },
         "stability": {
@@ -428,7 +1068,7 @@
         "target_id": {
           "description": "Canonical target ID resolved for the contract.",
           "minLength": 1,
-          "pattern": "^query/[A-Za-z_][A-Za-z0-9_]*(#inner)?$",
+          "pattern": "^(query|write)/[A-Za-z_][A-Za-z0-9_]*(/variant/[A-Za-z0-9_-]+)?(#inner)?$",
           "type": "string"
         }
       },
@@ -1081,7 +1721,7 @@
           "type": "integer"
         },
         "not_evaluated": {
-          "description": "Number of contracts that could not be evaluated because the target plan was unavailable.",
+          "description": "Number of contracts with unavailable targets or runtime evaluation errors.",
           "minimum": 0,
           "type": "integer"
         },
@@ -1139,7 +1779,7 @@
         "id": {
           "description": "Canonical target ID.",
           "minLength": 1,
-          "pattern": "^query/[A-Za-z_][A-Za-z0-9_]*(#inner)?$",
+          "pattern": "^(query|write)/[A-Za-z_][A-Za-z0-9_]*(/variant/[A-Za-z0-9_-]+)?(#inner)?$",
           "type": "string"
         },
         "query": {
@@ -1157,7 +1797,8 @@
           "description": "Plan-report target scope.",
           "enum": [
             "query",
-            "external_query.inner"
+            "external_query.inner",
+            "write"
           ]
         }
       },
@@ -1188,6 +1829,18 @@
           "minLength": 1,
           "pattern": "^[a-f0-9]{64}$",
           "type": "string"
+        },
+        "mutation_facts_sha256": {
+          "description": "SHA-256 of the explicit mutation scenarios file.",
+          "minLength": 1,
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "mutation_indexes_sha256": {
+          "description": "SHA-256 of the explicit regular-index snapshot file.",
+          "minLength": 1,
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
         }
       },
       "required": [
@@ -1198,6 +1851,11 @@
     "normalization": {
       "additionalProperties": false,
       "properties": {
+        "access_paths_version": {
+          "description": "Access-path normalization compatibility revision.",
+          "minLength": 1,
+          "type": "string"
+        },
         "cel_input_defaults": {
           "$ref": "#/$defs/cel_input_defaults"
         },
@@ -1215,6 +1873,7 @@
       "required": [
         "operator_tree_version",
         "operator_family_mapping_version",
+        "access_paths_version",
         "cel_input_defaults"
       ],
       "type": "object"
@@ -1259,6 +1918,11 @@
         },
         "execution_method": {
           "description": "Normalized execution_method metadata.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "expression": {
+          "description": "Verbatim backend short representation.",
           "minLength": 1,
           "type": "string"
         },
@@ -1727,6 +2391,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "expression": {
+          "description": "Verbatim child short representation.",
+          "minLength": 1,
+          "type": "string"
+        },
         "parent_index": {
           "description": "Parent PlanNode index.",
           "minimum": 0,
@@ -1954,6 +2623,7 @@
               "operator_family_counts",
               "normalized_operators",
               "operator_edges",
+              "access_paths",
               "plan"
             ]
           }
@@ -1995,6 +2665,11 @@
                 {
                   "required": [
                     "operator_edges"
+                  ]
+                },
+                {
+                  "required": [
+                    "access_paths"
                   ]
                 },
                 {
@@ -2055,6 +2730,11 @@
                 },
                 {
                   "required": [
+                    "access_paths"
+                  ]
+                },
+                {
+                  "required": [
                     "plan"
                   ]
                 },
@@ -2072,6 +2752,13 @@
         }
       ],
       "properties": {
+        "access_paths": {
+          "items": {
+            "$ref": "#/$defs/access_path"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
         "catalog": {
           "description": "Spanner catalog used for analysis.",
           "minLength": 1,
@@ -2101,8 +2788,112 @@
             "sql",
             "table",
             "index",
-            "external_query"
+            "external_query",
+            "write"
           ]
+        },
+        "mutation_count_error": {
+          "description": "Count-analysis or requested measurement failure, independent of SQL PLAN status.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "mutation_counts": {
+          "additionalProperties": false,
+          "properties": {
+            "dml": {
+              "additionalProperties": true,
+              "properties": {
+                "effective": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lower": {
+                      "description": "Conditional lower bound.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "overflow": {
+                      "description": "Whether interval arithmetic overflowed.",
+                      "type": "boolean"
+                    },
+                    "upper": {
+                      "description": "Conditional upper bound; null means unknown, never zero.",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "lower",
+                    "upper"
+                  ],
+                  "type": "object"
+                },
+                "effective_basis": {
+                  "description": "Facts or same-execution observation on which this conditional interval depends.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "version": {
+                  "const": "spanalyzer.mutation-count/v0alpha1"
+                }
+              },
+              "required": [
+                "version",
+                "effective",
+                "effective_basis"
+              ],
+              "type": "object"
+            },
+            "mutation": {
+              "additionalProperties": true,
+              "properties": {
+                "effective": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lower": {
+                      "description": "Conditional lower bound.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "overflow": {
+                      "description": "Whether interval arithmetic overflowed.",
+                      "type": "boolean"
+                    },
+                    "upper": {
+                      "description": "Conditional upper bound; null means unknown, never zero.",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "lower",
+                    "upper"
+                  ],
+                  "type": "object"
+                },
+                "effective_basis": {
+                  "description": "Facts or same-execution observation on which this conditional interval depends.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "version": {
+                  "const": "spanalyzer.mutation-count/v0alpha1"
+                }
+              },
+              "required": [
+                "version",
+                "effective",
+                "effective_basis"
+              ],
+              "type": "object"
+            }
+          },
+          "type": "object"
         },
         "name": {
           "description": "Configured query name.",
@@ -2514,7 +3305,7 @@
           "type": "string"
         },
         "optimizer_not_pinned": {
-          "description": "Whether this query used unpinned optimizer settings.",
+          "description": "Whether this query's requested optimizer version is unpinned. Statistics-package pinning is reported separately in environment warnings.",
           "type": "boolean"
         },
         "plan": {
@@ -2541,8 +3332,45 @@
           "description": "Plan-report target scope.",
           "enum": [
             "query",
-            "external_query.inner"
+            "external_query.inner",
+            "write"
           ]
+        },
+        "seek_comparison": {
+          "additionalProperties": false,
+          "properties": {
+            "error_code": {
+              "description": "gRPC status code when AnalyzeQuery fails with a status.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "force_index": {
+              "description": "Fixed FORCE_INDEX value in the compared SQL variants.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "requested_size": {
+              "description": "Requested SEEKABLE_KEY_SIZE, or null for the omitted-size baseline.",
+              "maximum": 16,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source_target_id": {
+              "description": "Target ID of the registered SQL shape used for the comparison.",
+              "minLength": 1,
+              "pattern": "^(query|write)/[A-Za-z_][A-Za-z0-9_]*(/variant/[A-Za-z0-9_-]+)?(#inner)?$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source_target_id",
+            "force_index",
+            "requested_size"
+          ],
+          "type": "object"
         },
         "sql": {
           "description": "Analyzed SQL text.",
@@ -2566,8 +3394,11 @@
         "target_id": {
           "description": "Canonical target ID, for example query/ListSingers or query/ExternalQuery#inner.",
           "minLength": 1,
-          "pattern": "^query/[A-Za-z_][A-Za-z0-9_]*(#inner)?$",
+          "pattern": "^(query|write)/[A-Za-z_][A-Za-z0-9_]*(/variant/[A-Za-z0-9_-]+)?(#inner)?$",
           "type": "string"
+        },
+        "variant": {
+          "$ref": "#/$defs/variant"
         }
       },
       "required": [
@@ -2658,6 +3489,57 @@
         "errors",
         "skipped",
         "excluded"
+      ],
+      "type": "object"
+    },
+    "variant": {
+      "additionalProperties": false,
+      "properties": {
+        "absent_params": {
+          "description": "Omitted optional parameters.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "choice_assignments": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "label": {
+          "description": "Human-readable optional SQL shape.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "present_params": {
+          "description": "Present optional parameters.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "sql": {
+          "description": "Resolved variant SQL.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "sql_sha256": {
+          "description": "SHA-256 of variant SQL.",
+          "minLength": 1,
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "sql",
+        "sql_sha256"
       ],
       "type": "object"
     }
@@ -2770,6 +3652,13 @@
     "contract_summary": {
       "$ref": "#/$defs/contract_summary"
     },
+    "created_database_cleanup": {
+      "description": "Requested policy for databases created by this command. Attached endpoints retain them by default; owned containers are removed on exit.",
+      "enum": [
+        "retain",
+        "drop_created"
+      ]
+    },
     "format": {
       "description": "spannerplan tree format used for rendered plan text.",
       "enum": [
@@ -2777,6 +3666,11 @@
         "TRADITIONAL",
         "COMPACT"
       ]
+    },
+    "index_comparison_target": {
+      "description": "Query selected for index comparison.",
+      "minLength": 1,
+      "type": "string"
     },
     "input": {
       "$ref": "#/$defs/input"

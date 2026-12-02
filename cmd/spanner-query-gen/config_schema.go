@@ -40,6 +40,7 @@ func runPlanReportSchema(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("spanner-query-gen plan-report-schema", flag.ContinueOnError)
 	fs.SetOutput(flagOutput(args, stdout, stderr))
 	output := fs.String("output", "json", "schema output format: json or yaml")
+	summary := fs.Bool("summary", false, "emit the schema for plan-report --summary")
 	outPath := fs.String("out", "", "write schema to file instead of stdout; use - for stdout")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -51,7 +52,11 @@ func runPlanReportSchema(args []string, stdout, stderr io.Writer) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
-	data, err := planReportSchemaBytes(*output)
+	schema := planReportJSONSchema()
+	if *summary {
+		schema = planReportSummaryJSONSchema()
+	}
+	data, err := schemaBytes(*output, schema)
 	if err != nil {
 		return err
 	}
@@ -233,6 +238,8 @@ func planReportJSONSchema() map[string]interface{} {
 			"input":                      map[string]interface{}{"$ref": "#/$defs/input"},
 			"plan_source":                map[string]interface{}{"$ref": "#/$defs/plan_source"},
 			"backend_identity":           map[string]interface{}{"$ref": "#/$defs/backend_identity"},
+			"index_comparison_target":    stringSchema("Query selected for index comparison."),
+			"created_database_cleanup":   enumSchema([]interface{}{"retain", "drop_created"}, "Requested policy for databases created by this command. Attached endpoints retain them by default; owned containers are removed on exit."),
 			"normalization":              map[string]interface{}{"$ref": "#/$defs/normalization"},
 			"target_summary":             map[string]interface{}{"$ref": "#/$defs/target_summary"},
 			"format":                     enumSchema([]interface{}{"CURRENT", "TRADITIONAL", "COMPACT"}, "spannerplan tree format used for rendered plan text."),
@@ -251,9 +258,11 @@ func planReportJSONSchema() map[string]interface{} {
 			"operator_family":          enumSchema(interfaceSlice(planReportKnownOperatorFamilies()), "Normalized operator family, including derived umbrella families usable in counts and contracts."),
 			"concrete_operator_family": enumSchema(interfaceSlice(planReportConcreteOperatorFamilies()), "Concrete normalized operator family that can appear in normalized_operators[].family."),
 			"input": objectSchema([]interface{}{"config_sha256"}, map[string]interface{}{
-				"config_sha256":        sha256Schema("SHA-256 of the resolved spanner-query-gen config file bytes."),
-				"contract_file_sha256": sha256Schema("SHA-256 of the resolved plan contract file bytes."),
-				"contract_file_path":   stringSchema("Relative plan contract file path when stable output does not omit it."),
+				"mutation_facts_sha256":   sha256Schema("SHA-256 of the explicit mutation scenarios file."),
+				"mutation_indexes_sha256": sha256Schema("SHA-256 of the explicit regular-index snapshot file."),
+				"config_sha256":           sha256Schema("SHA-256 of the resolved spanner-query-gen config file bytes."),
+				"contract_file_sha256":    sha256Schema("SHA-256 of the resolved plan contract file bytes."),
+				"contract_file_path":      stringSchema("Relative plan contract file path when stable output does not omit it."),
 			}),
 			"plan_source": objectSchema([]interface{}{"backend", "api", "render_tool"}, map[string]interface{}{
 				"backend":     enumSchema([]interface{}{"omni"}, "Runtime backend used to obtain query plans."),
@@ -261,7 +270,8 @@ func planReportJSONSchema() map[string]interface{} {
 				"render_tool": enumSchema([]interface{}{"spannerplan"}, "Human-readable plan renderer."),
 			}),
 			"backend_identity": planReportBackendIdentityJSONSchema(),
-			"normalization": objectSchema([]interface{}{"operator_tree_version", "operator_family_mapping_version", "cel_input_defaults"}, map[string]interface{}{
+			"normalization": objectSchema([]interface{}{"operator_tree_version", "operator_family_mapping_version", "access_paths_version", "cel_input_defaults"}, map[string]interface{}{
+				"access_paths_version":            stringSchema("Access-path normalization compatibility revision."),
 				"operator_tree_version":           stringSchema("Normalized operator tree digest input version."),
 				"operator_family_mapping_version": stringSchema("Operator family mapping version."),
 				"cel_input_defaults":              map[string]interface{}{"$ref": "#/$defs/cel_input_defaults"},
@@ -288,10 +298,13 @@ func planReportJSONSchema() map[string]interface{} {
 				"scope":   planReportScopeSchema("Plan-report target scope."),
 				"reason":  patternStringSchema(`^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$`, "Machine-readable namespaced exclusion reason."),
 			}),
-			"query": planReportQueryJSONSchema(),
+			"query":       planReportQueryJSONSchema(),
+			"access_path": planAccessPathJSONSchema(),
+			"variant":     planReportVariantJSONSchema(),
 			"operator": objectSchema([]interface{}{"index", "display_name", "family", "child_indexes", "descendant_indexes", "subtree_family_counts"}, map[string]interface{}{
 				"index":                 nonNegativeIntegerSchema("PlanNode index."),
 				"display_name":          stringSchema("PlanNode display name."),
+				"expression":            stringSchema("Verbatim backend short representation."),
 				"family":                map[string]interface{}{"$ref": "#/$defs/concrete_operator_family"},
 				"execution_method":      stringSchema("Normalized execution_method metadata."),
 				"iterator_type":         stringSchema("Normalized iterator_type metadata."),
@@ -318,6 +331,7 @@ func planReportJSONSchema() map[string]interface{} {
 				"child_index":  nonNegativeIntegerSchema("Child PlanNode index."),
 				"type":         stringSchema("PlanNode child-link type."),
 				"variable":     stringSchema("PlanNode child-link variable."),
+				"expression":   stringSchema("Verbatim child short representation."),
 			}),
 			"optimizer": objectSchema([]interface{}{"requested", "effective"}, map[string]interface{}{
 				"requested": objectSchema([]interface{}{"version", "statistics_package"}, map[string]interface{}{
@@ -334,7 +348,7 @@ func planReportJSONSchema() map[string]interface{} {
 				"contracts":            nonNegativeIntegerSchema("Number of configured contracts."),
 				"passed":               nonNegativeIntegerSchema("Number of contracts that passed."),
 				"failed":               nonNegativeIntegerSchema("Number of contracts that failed."),
-				"not_evaluated":        nonNegativeIntegerSchema("Number of contracts that could not be evaluated because the target plan was unavailable."),
+				"not_evaluated":        nonNegativeIntegerSchema("Number of contracts with unavailable targets or runtime evaluation errors."),
 				"environment_warnings": stringListSchema("Environment warnings that affect contract interpretation."),
 			}),
 			"contract_evaluation":  planReportContractEvaluationJSONSchema(),
@@ -412,11 +426,13 @@ func planReportBackendIdentityJSONSchema() map[string]interface{} {
 
 func planReportQueryJSONSchema() map[string]interface{} {
 	schema := objectSchema([]interface{}{"target_id", "name", "catalog", "kind", "status"}, map[string]interface{}{
+		"mutation_counts":         mutationCountsJSONSchema(),
+		"mutation_count_error":    stringSchema("Count-analysis or requested measurement failure, independent of SQL PLAN status."),
 		"target_id":               targetIDSchema("Canonical target ID, for example query/ListSingers or query/ExternalQuery#inner."),
 		"name":                    identifierSchema("Configured query name."),
 		"catalog":                 stringSchema("Spanner catalog used for analysis."),
 		"scope":                   planReportScopeSchema("Plan-report target scope."),
-		"kind":                    enumSchema([]interface{}{"sql", "table", "index", "external_query"}, "Configured query kind."),
+		"kind":                    enumSchema([]interface{}{"sql", "table", "index", "external_query", "write"}, "Configured query kind."),
 		"status":                  enumSchema([]interface{}{"ok", "skipped", "error"}, "Per-query analysis status. Status ok means plan fields are valid. Status error or skipped means only the input identity fields and error field are reliable; plan normalization fields must not be interpreted as a successful plan."),
 		"sql":                     stringSchema("Analyzed SQL text."),
 		"sql_sha256":              sha256Schema("SHA-256 of analyzed SQL bytes."),
@@ -427,14 +443,22 @@ func planReportQueryJSONSchema() map[string]interface{} {
 		"operator_family_counts":  completeOperatorFamilyIntegerMapSchema("Normalized operator family counts observed in the query plan. Contains every operator_family enum value, including derived umbrella families; absent families are represented by 0."),
 		"normalized_operators":    arraySchemaAllowEmpty(map[string]interface{}{"$ref": "#/$defs/operator"}),
 		"operator_edges":          arraySchemaAllowEmpty(map[string]interface{}{"$ref": "#/$defs/operator_edge"}),
+		"access_paths":            arraySchemaAllowEmpty(map[string]interface{}{"$ref": "#/$defs/access_path"}),
+		"variant":                 map[string]interface{}{"$ref": "#/$defs/variant"},
+		"seek_comparison": objectSchema([]interface{}{"source_target_id", "force_index", "requested_size"}, map[string]interface{}{
+			"source_target_id": targetIDSchema("Target ID of the registered SQL shape used for the comparison."),
+			"force_index":      stringSchema("Fixed FORCE_INDEX value in the compared SQL variants."),
+			"requested_size":   map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0, "maximum": 16, "description": "Requested SEEKABLE_KEY_SIZE, or null for the omitted-size baseline."},
+			"error_code":       stringSchema("gRPC status code when AnalyzeQuery fails with a status."),
+		}),
 		"plan":                    stringSchema("Rendered human-readable query plan."),
 		"error":                   stringSchema("Target acquisition error or skip message."),
-		"optimizer_not_pinned":    boolSchema("Whether this query used unpinned optimizer settings."),
+		"optimizer_not_pinned":    boolSchema("Whether this query's requested optimizer version is unpinned. Statistics-package pinning is reported separately in environment warnings."),
 		"plan_environment_notes":  stringListSchema("Review notes about the plan acquisition environment."),
 		"classification_warnings": arraySchemaAllowEmpty(map[string]interface{}{"$ref": "#/$defs/diagnostic"}),
 	})
 	schema["allOf"] = []interface{}{
-		planReportQueryStatusRequiredClause("ok", []interface{}{"sql", "sql_sha256", "ddl_sha256", "operator_tree_sha256", "operator_families", "operator_family_counts", "normalized_operators", "operator_edges", "plan"}, nil),
+		planReportQueryStatusRequiredClause("ok", []interface{}{"sql", "sql_sha256", "ddl_sha256", "operator_tree_sha256", "operator_families", "operator_family_counts", "normalized_operators", "operator_edges", "access_paths", "plan"}, nil),
 		planReportQueryStatusRequiredClause("error", []interface{}{"error"}, planReportQuerySuccessOnlyFields()),
 		planReportQueryStatusRequiredClause("skipped", []interface{}{"error"}, planReportQuerySuccessOnlyFields()),
 	}
@@ -464,12 +488,17 @@ func planReportQuerySuccessOnlyFields() []string {
 		"operator_family_counts",
 		"normalized_operators",
 		"operator_edges",
+		"access_paths",
 		"plan",
 		"classification_warnings",
 	}
 }
 
 func planReportContractStabilityJSONSchema() map[string]interface{} {
+	return planReportContractStabilitySchema(true)
+}
+
+func planReportContractStabilitySchema(normalizedReplayable bool) map[string]interface{} {
 	schema := objectSchema([]interface{}{"tier", "reasons", "check_recommended", "replayable_from_report"}, map[string]interface{}{
 		"tier":                   enumSchema([]interface{}{planContractStabilityNormalized, planContractStabilityRawPlan}, "Contract stability tier."),
 		"reasons":                nonEmptyStringListSchema("Why this stability tier was assigned."),
@@ -496,7 +525,7 @@ func planReportContractStabilityJSONSchema() map[string]interface{} {
 			},
 			"then": map[string]interface{}{
 				"properties": map[string]interface{}{
-					"replayable_from_report": map[string]interface{}{"const": true},
+					"replayable_from_report": map[string]interface{}{"const": normalizedReplayable},
 				},
 			},
 		},
@@ -511,8 +540,8 @@ func planReportContractEvaluationJSONSchema() map[string]interface{} {
 		"target_id": targetIDSchema("Canonical target ID resolved for the contract."),
 		"scope":     planReportScopeSchema("Resolved target scope."),
 		"status":    enumSchema([]interface{}{planContractStatusPass, planContractStatusFail, planContractStatusNotEvaluated}, "Contract evaluation status."),
-		"reason":    enumSchema([]interface{}{planContractReasonTargetNotFound, planContractReasonTargetError}, "Reason when status is not_evaluated."),
-		"error":     stringSchema("Target availability error when status is not_evaluated because target acquisition failed."),
+		"reason":    enumSchema([]interface{}{planContractReasonTargetNotFound, planContractReasonTargetError, planContractReasonEvaluationError}, "Reason when status is not_evaluated."),
+		"error":     stringSchema("Target acquisition or runtime contract evaluation error."),
 		"stability": map[string]interface{}{"$ref": "#/$defs/contract_stability"},
 		"results":   arraySchema(map[string]interface{}{"$ref": "#/$defs/contract_rule_result"}),
 	})
@@ -544,12 +573,11 @@ func planReportContractEvaluationJSONSchema() map[string]interface{} {
 			},
 			"then": map[string]interface{}{
 				"required": []interface{}{"reason"},
-				"not":      anyRequired("results"),
 			},
 		},
 		map[string]interface{}{
 			"if": map[string]interface{}{
-				"properties": map[string]interface{}{"reason": map[string]interface{}{"const": planContractReasonTargetError}},
+				"properties": map[string]interface{}{"reason": map[string]interface{}{"enum": []interface{}{planContractReasonTargetError, planContractReasonEvaluationError}}},
 				"required":   []interface{}{"reason"},
 			},
 			"then": map[string]interface{}{"required": []interface{}{"error"}},
@@ -560,6 +588,13 @@ func planReportContractEvaluationJSONSchema() map[string]interface{} {
 				"required":   []interface{}{"reason"},
 			},
 			"then": map[string]interface{}{"not": anyRequired("error")},
+		},
+		map[string]interface{}{
+			"if": map[string]interface{}{
+				"properties": map[string]interface{}{"reason": map[string]interface{}{"enum": []interface{}{planContractReasonTargetNotFound, planContractReasonTargetError}}},
+				"required":   []interface{}{"reason"},
+			},
+			"then": map[string]interface{}{"not": anyRequired("results")},
 		},
 	}
 	return schema
@@ -803,19 +838,15 @@ func v1AlphaConfigJSONSchema() map[string]interface{} {
 			}),
 			"query": querySchema(),
 			"query_param": objectSchema([]interface{}{"name", "type"}, map[string]interface{}{
-				"name":  stringSchema("GoogleSQL parameter name without the leading @."),
-				"type":  stringSchema("GoogleSQL parameter type used when analyzer inference needs explicit input."),
-				"scope": enumSchema([]interface{}{"inner", "outer"}, "Optional external_query parameter scope. Omit for regular queries."),
+				"name":     stringSchema("GoogleSQL parameter name without the leading @."),
+				"type":     stringSchema("GoogleSQL parameter type used when analyzer inference needs explicit input."),
+				"scope":    enumSchema([]interface{}{"inner", "outer"}, "Optional external_query parameter scope. Omit for regular queries."),
+				"optional": enumSchema([]interface{}{"required", "null_is_null", "omit_when_null", "omit_when_empty", "orderby_choice", "sql_choice"}, "Optional SQL rewrite mode."),
+				"choices":  map[string]interface{}{"type": "object", "additionalProperties": map[string]interface{}{"type": "string"}},
+				"default":  stringSchema("Default allowlisted SQL fragment or ORDER BY choice."),
 			}),
-			"query_result": objectSchema([]interface{}{"struct"}, map[string]interface{}{
-				"cardinality": enumSchema([]interface{}{"one", "maybe_one", "many"}, "Row-returning query result cardinality. Defaults to many."),
-				"struct":      stringSchema("Generated or shared result struct name."),
-				"required": objectSchema(nil, map[string]interface{}{
-					"policy": enumSchema([]interface{}{"override", "strict"}, "Requiredness override policy."),
-					"fields": stringArraySchema("Result fields required by user override."),
-				}),
-			}),
-			"write": writeSchema(),
+			"query_result": queryResultJSONSchema(),
+			"write":        writeSchema(),
 			"rules": objectSchema(nil, map[string]interface{}{
 				"suppressions": arraySchema(map[string]interface{}{"$ref": "#/$defs/rule_suppression"}),
 			}),
@@ -1115,7 +1146,7 @@ func targetIDSchema(description string) map[string]interface{} {
 }
 
 func planReportScopeSchema(description string) map[string]interface{} {
-	return enumSchema([]interface{}{"query", "external_query.inner"}, description)
+	return enumSchema([]interface{}{"query", "external_query.inner", "write"}, description)
 }
 
 func patternStringSchema(pattern, description string) map[string]interface{} {

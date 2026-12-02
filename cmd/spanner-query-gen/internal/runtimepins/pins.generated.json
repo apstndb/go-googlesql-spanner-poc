@@ -1,0 +1,64 @@
+{
+  "$schema": "schemas/runtime-targets.v0alpha1.schema.json",
+  "schema_version": "v0alpha1",
+  "targets": [
+    {
+      "kind": "emulator",
+      "image_family": "gcr.io/cloud-spanner-emulator/emulator",
+      "tag": "1.5.59",
+      "platforms": [
+        {
+          "platform": "linux/amd64",
+          "digest": "sha256:f9212d99a52ee9bf39b6e4b397eab09b90d87327dca7a985110801456b40dc9d"
+        },
+        {
+          "platform": "linux/arm64",
+          "digest": "sha256:969af6a9349948fbfb4a826c18e160e258a4005f7c759f8e7f2dcec369cccba8"
+        }
+      ]
+    },
+    {
+      "kind": "omni",
+      "image_family": "us-docker.pkg.dev/spanner-omni/images/spanner-omni",
+      "tag": "2026.r4-lts.3",
+      "platforms": [
+        {
+          "platform": "linux/amd64",
+          "digest": "sha256:d067a88c1ffa8dc5271d02fcf8e2ef7e2508804f32be6c0db8c0027d3401beab"
+        },
+        {
+          "platform": "linux/arm64",
+          "digest": "sha256:e1ee15b1b1f9e2f32ce9b9935998ce96f584ef60d3abe550d67dbc2a5eca521b"
+        }
+      ],
+      "alternatives": [
+        {
+          "tag": "2026.r5.2",
+          "platforms": [
+            {
+              "platform": "linux/amd64",
+              "digest": "sha256:7cc850b9f6a1846df120e66e2bfa75eb7d85d47ba13a711e2c189b5bab69a7a2"
+            },
+            {
+              "platform": "linux/arm64",
+              "digest": "sha256:7b8bcc80c16693536016fb75ea5d9a344119f3709364e06161ecbdd6f255bf21"
+            }
+          ]
+        },
+        {
+          "tag": "2026.r6",
+          "platforms": [
+            {
+              "platform": "linux/amd64",
+              "digest": "sha256:2819258e84e9df6fe6f1b844be151e52b64fb4bcc605c1aa554b719f2504b154"
+            },
+            {
+              "platform": "linux/arm64",
+              "digest": "sha256:cf741e2924ce078e58843b0f605fe18cb19d3038170e9736d124c9f7f0c4e18c"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -147,12 +147,18 @@ func (s *Schema) toTablesDDL() ([]ast.DDL, error) {
 
 	var ddls []ast.DDL
 	for _, t := range tables {
-		// Skip non-BASE TABLE (views are handled separately)
-		if t.TableType != "BASE TABLE" {
-			continue
-		}
 		// Skip only schemas managed by Spanner.
 		if isSystemSchemaName(t.TableSchema) {
+			continue
+		}
+		// Queues are user DDL, not views. Until CREATE QUEUE has an AST and
+		// conversion path, fail rather than silently losing the queue and its
+		// generated TVFs. See UNSUPPORTED_DDL.md (Spanner queues).
+		if t.TableType == "QUEUE" {
+			return nil, fmt.Errorf("unsupported queue %q: CREATE QUEUE reconstruction is not supported by the current memefish AST and converter", tableDisplayName(t.TableSchema, t.TableName))
+		}
+		// Views are handled separately.
+		if t.TableType != "BASE TABLE" {
 			continue
 		}
 
@@ -345,11 +351,9 @@ func (s *Schema) buildCreateTable(
 		primaryKeys = append(primaryKeys, indexKey(pk.ColumnName, dir))
 	}
 	if primaryKeyDeclared && len(primaryKeys) == 0 {
-		// memefish v0.8.1 cannot serialize the trailing empty-key form because
-		// CreateTable.SQL checks len(PrimaryKeys), but TablePrimaryKey.SQL can
-		// emit the service-equivalent table-constraint form. Managed Spanner and
-		// Omni 2026.r2.1-beta both accept it and canonicalize it to the trailing
-		// PRIMARY KEY() form.
+		// Preserve the existing table-constraint output for a declared empty key.
+		// Managed Spanner and Omni 2026.r2.1-beta accept this form and
+		// canonicalize it to trailing PRIMARY KEY().
 		tableConstraints = append(tableConstraints, &ast.TableConstraint{
 			Constraint: &ast.TablePrimaryKey{},
 		})
@@ -518,6 +522,9 @@ func buildColumnDef(c *infoschem.Column, colOpts map[string][]*infoschem.ColumnO
 	if opts := colOpts[c.ColumnName]; len(opts) > 0 {
 		var defs []*ast.OptionsDef
 		for _, opt := range opts {
+			if opt.IsInherited != nil && *opt.IsInherited {
+				continue
+			}
 			defs = append(defs, optionsDef(opt.OptionName, parseOptionValue(opt.OptionType, opt.OptionValue)))
 		}
 		cd.Options = mkOptions(defs...)

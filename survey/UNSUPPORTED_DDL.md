@@ -3,11 +3,30 @@
 This file documents Spanner DDL features that cannot be fully supported due to
 limitations in memefish (the SQL parser) or the INFORMATION_SCHEMA model.
 
+Known input `ALTER TABLE ... ADD CONSTRAINT` and `ADD ROW DELETION POLICY`
+statements after `CREATE TABLE` are folded into the corresponding table
+metadata. The latter reconstructs as an inline `ROW DELETION POLICY` and rejects
+duplicate additions. Other ALTER operations, including policy REPLACE/DROP,
+remain explicit errors. Silently skipping them would produce an incomplete
+schema while claiming success.
+
 ## Unsupported or AST-only surfaces
 
 These features either lack a corresponding memefish AST node or cannot be
 recovered from the available live metadata. Each subsection states the exact
 boundary.
+
+### Spanner queues
+
+`TABLES.TABLE_TYPE = 'QUEUE'` describes a user schema object. The current
+memefish AST and converter have no `CREATE QUEUE` path. `ToDDLStatements`
+therefore returns an explicit unsupported-queue error instead of silently
+omitting the queue and its generated table-valued functions. System-schema
+objects remain excluded from user DDL reconstruction.
+
+Full queue round-trip support requires a corresponding parser AST and
+conversion implementation; a `CREATE TABLE` substitute would lose queue
+semantics.
 
 ### `GRANT USAGE ON SCHEMA` — AST-only live recovery
 
@@ -78,16 +97,16 @@ GoogleSQL DDL reference only allows:
 ALTER LOCALITY GROUP `default` SET OPTIONS (...)
 ```
 
-`INFORMATION_SCHEMA.LOCALITY_GROUP_OPTIONS` still contains rows for this group
-(typically `storage` non-NULL and `ssd_to_hdd_spill_timespan` NULL). Those rows
-cannot distinguish an explicit option value from the implicit service default,
-so reconstruction cannot recover a faithful statement. `toLocalityGroupsDDL`
-therefore never emits `CREATE LOCALITY GROUP` for the built-in `default` group
-(compared case-insensitively) and drops its options. User-created locality
-groups, including optionless groups preserved in `Schema.LocalityGroups`, are
-unchanged.
+`toLocalityGroupsDDL` skips the built-in `default` group (case-insensitive),
+including its options. The exporter does not reconstruct an `ALTER` for it.
+For user-created groups, the exporter skips options marked `IS_INHERITED=TRUE`
+and omits NULL option values.
+When the flag is absent or NULL, inheritance is unknown and a non-NULL option
+value is retained. Groups listed in `Schema.LocalityGroups` survive even when
+they have no explicit options. With option rows alone, a group needs at least
+one row that survives the inheritance check. See the [managed catalog observations](../knowledge/research/runtime-verification/managed-information-schema-is-inherited-rollout-20260916.md).
 
-### Scalar-expression indexes — live metadata, no memefish AST
+### Scalar-expression indexes
 
 Managed Spanner and the pinned Spanner Omni runtime accepted GoogleSQL index
 keys containing scalar expressions in a 2026-08-28 probe. The documented
@@ -105,12 +124,20 @@ ON Venues(VenueName, (JSON_VALUE(VenueData.address.state)));
 `INFORMATION_SCHEMA.INDEX_COLUMNS` retains the scalar text in `EXPRESSION`
 and exposes an internal `_ExpressionIndex_<index>_<position>` value in
 `COLUMN_NAME`. That internal name is not a table column and must not be emitted
-as user DDL. memefish v0.8.1 has no index-expression AST node, so
-`ToDDLStatements` returns an explicit error whenever an index key has a
-non-NULL `EXPRESSION`.
+as user DDL. memefish v0.9.0 parses these keys as `ast.IndexKey.Expr`.
+Both survey conversion directions return an explicit error for expression
+keys. This preserves the existing reconstruction boundary.
 
-The pinned Cloud Spanner Emulator rejects the documented expression-key form
-as a syntax error. Current managed Spanner and Omni also reject `DESC` after a
+Emulator `1.5.59` accepts the expression-key DDL but lacks
+`INDEX_COLUMNS.EXPRESSION` and omits expression keys from `INDEX_COLUMNS`.
+It exposes generated hidden columns in `COLUMNS`, and `GetDatabaseDdl` loses
+the expression keys as well, returning an empty key list for an expression-only
+index. The converter rejects these incomplete expression-index records instead
+of emitting empty or truncated indexes. An explicit ordinary index on a hidden
+generated column with complete key metadata is still representable. The older
+`1.5.56` syntax-rejection result remains historical evidence.
+
+Current managed Spanner and Omni also reject `DESC` after a
 GoogleSQL expression key even though the DDL grammar displays an ordering
 suffix. A non-deterministic key such as `CURRENT_TIMESTAMP()` reaches semantic
 validation and is rejected as non-deterministic. These runtime observations
@@ -320,9 +347,18 @@ described elsewhere in this file.
 
 Spanner does **not** support user-defined `CREATE PROCEDURE`. The only
 callable procedures are system procedures (e.g., `CALL cancel_query(...)`).
-INFORMATION_SCHEMA.ROUTINES stores UDFs, not procedures.
+Managed GoogleSQL also lists change-stream and queue table functions in
+`INFORMATION_SCHEMA.ROUTINES`. These are generated by their owning objects.
 
 ### `CREATE FUNCTION` (SQL UDF)
+
+Live recovery depends on the backend exposing routine metadata. On November 8,
+2026, the pinned Emulator 1.5.59 executed a named SQL UDF and dependent view but
+returned zero routine rows through `LoadSchema`, so live export omitted that
+function. AST export and Omni LTS2 live export reapplied the same dependency
+successfully. See the [verification note](../knowledge/research/runtime-verification/repository-hardening-20261108.md)
+for the precise runtime boundary. Dependency ordering cannot recover absent
+metadata; retain source DDL for such objects.
 
 SQL UDFs are not yet documented in the official DDL reference but are
 already GA and used in production (e.g., 80 MySQL-compatible functions

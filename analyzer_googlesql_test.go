@@ -802,6 +802,45 @@ SELECT
 	assertField(t, rowType.Fields[3], "concat_hit", spannerpb.TypeCode_BOOL)
 }
 
+func TestAnalyzerTokenlistConcatSignature(t *testing.T) {
+	analyzer, err := NewAnalyzerFromDDL("schema.sql", "")
+	if err != nil {
+		t.Fatalf("NewAnalyzerFromDDL() error = %v", err)
+	}
+	const tokens = ` FROM (SELECT TOKENIZE_FULLTEXT('alpha') AS a,
+		TOKENIZE_FULLTEXT('beta') AS b, TOKENIZE_FULLTEXT('gamma') AS c)`
+	for _, tc := range []struct {
+		name    string
+		args    string
+		wantErr bool
+	}{
+		{"array_one_element", "[a]", false},
+		{"array_two_elements", "[a, b]", false},
+		{"array_three_elements", "[a, b, c]", false},
+		{"one_scalar", "a", true},
+		{"two_scalars", "a, b", true},
+		{"three_scalars", "a, b, c", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := "SELECT DEBUG_TOKENLIST(TOKENLIST_CONCAT(" + tc.args + ")) AS tokens" + tokens
+			rowType, err := analyzer.RowTypeForStatement(query)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "TOKENLIST_CONCAT(ARRAY<TOKENLIST>)") {
+					t.Fatalf("RowTypeForStatement() error = %v, want TOKENLIST_CONCAT signature mismatch", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RowTypeForStatement() error = %v", err)
+			}
+			if got := len(rowType.Fields); got != 1 {
+				t.Fatalf("len(rowType.Fields) = %d, want 1", got)
+			}
+			assertField(t, rowType.Fields[0], "tokens", spannerpb.TypeCode_STRING)
+		})
+	}
+}
+
 func TestAnalyzerRowTypeForSpannerFunctionNamedArgs(t *testing.T) {
 	analyzer, err := NewAnalyzerFromDDL("schema.sql", "")
 	if err != nil {
@@ -1020,6 +1059,116 @@ FROM ML.PREDICT(
 				assertField(t, rowType.Fields[i], want.name, want.code)
 			}
 		})
+	}
+}
+
+func TestAnalyzerRowTypeForMLPredictNamedModel(t *testing.T) {
+	const ddl = `
+CREATE MODEL AlphaModel INPUT (prompt STRING(MAX)) OUTPUT (alpha_out INT64)
+REMOTE OPTIONS (endpoint = '//aiplatform.googleapis.com/projects/p/locations/us-central1/endpoints/a');
+CREATE MODEL BetaModel INPUT (prompt STRING(MAX)) OUTPUT (beta_out STRING(MAX))
+REMOTE OPTIONS (endpoint = '//aiplatform.googleapis.com/projects/p/locations/us-central1/endpoints/b');
+`
+	tests := []struct {
+		name       string
+		sql        string
+		wantFields []struct {
+			name string
+			code spannerpb.TypeCode
+		}
+	}{
+		{
+			name: "select star uses named BetaModel",
+			sql:  `SELECT * FROM ML.PREDICT(MODEL BetaModel, (SELECT "x" AS prompt))`,
+			wantFields: []struct {
+				name string
+				code spannerpb.TypeCode
+			}{
+				{name: "beta_out", code: spannerpb.TypeCode_STRING},
+				{name: "prompt", code: spannerpb.TypeCode_STRING},
+			},
+		},
+		{
+			name: "select star uses named AlphaModel",
+			sql:  `SELECT * FROM ML.PREDICT(MODEL AlphaModel, (SELECT "x" AS prompt))`,
+			wantFields: []struct {
+				name string
+				code spannerpb.TypeCode
+			}{
+				{name: "alpha_out", code: spannerpb.TypeCode_INT64},
+				{name: "prompt", code: spannerpb.TypeCode_STRING},
+			},
+		},
+		{
+			name: "select beta_out from named BetaModel",
+			sql:  `SELECT beta_out FROM ML.PREDICT(MODEL BetaModel, (SELECT "x" AS prompt))`,
+			wantFields: []struct {
+				name string
+				code spannerpb.TypeCode
+			}{
+				{name: "beta_out", code: spannerpb.TypeCode_STRING},
+			},
+		},
+		{
+			name: "safe namespace uses named BetaModel",
+			sql:  `SELECT * FROM SAFE.ML.PREDICT(MODEL BetaModel, (SELECT "x" AS prompt))`,
+			wantFields: []struct {
+				name string
+				code spannerpb.TypeCode
+			}{
+				{name: "beta_out", code: spannerpb.TypeCode_STRING},
+				{name: "prompt", code: spannerpb.TypeCode_STRING},
+			},
+		},
+		{
+			name: "three-argument form uses named BetaModel",
+			sql: `
+SELECT *
+FROM ML.PREDICT(
+  MODEL BetaModel,
+  (SELECT "x" AS prompt),
+  STRUCT(256 AS maxOutputTokens)
+)
+`,
+			wantFields: []struct {
+				name string
+				code spannerpb.TypeCode
+			}{
+				{name: "beta_out", code: spannerpb.TypeCode_STRING},
+				{name: "prompt", code: spannerpb.TypeCode_STRING},
+			},
+		},
+	}
+
+	analyzer, err := NewAnalyzerFromDDL("schema.sql", ddl)
+	if err != nil {
+		t.Fatalf("NewAnalyzerFromDDL() error = %v", err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rowType, err := analyzer.RowTypeForStatement(tt.sql)
+			if err != nil {
+				t.Fatalf("RowTypeForStatement() error = %v", err)
+			}
+			if got, want := len(rowType.Fields), len(tt.wantFields); got != want {
+				t.Fatalf("len(rowType.Fields) = %d, want %d", got, want)
+			}
+			for i, want := range tt.wantFields {
+				assertField(t, rowType.Fields[i], want.name, want.code)
+			}
+		})
+	}
+}
+
+func TestAnalyzerRejectsDuplicateModelColumns(t *testing.T) {
+	for _, columns := range []string{
+		`INPUT (prompt STRING(MAX), Prompt STRING(MAX)) OUTPUT (answer INT64)`,
+		`INPUT (prompt STRING(MAX)) OUTPUT (answer INT64, Answer STRING(MAX))`,
+	} {
+		ddl := "CREATE MODEL M " + columns + " REMOTE OPTIONS (endpoint = '//aiplatform.googleapis.com/projects/p/locations/us-central1/endpoints/m')"
+		if _, err := NewAnalyzerFromDDL("schema.sql", ddl); err == nil || !strings.Contains(err.Error(), "duplicate column") {
+			t.Fatalf("NewAnalyzerFromDDL(%q) error = %v, want duplicate-column diagnostic", columns, err)
+		}
 	}
 }
 

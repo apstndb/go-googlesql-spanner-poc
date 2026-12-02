@@ -77,13 +77,46 @@ managed-primary surface.
 
 ## Runtime investigations
 
-Canonical Emulator and Spanner Omni verification findings live in
+Canonical managed Spanner, Spanner Omni, and Emulator verification findings live in
 [Runtime verification](../research/runtime-verification/index.md). Notes bind
 claims to exact runtime identities, cases and retained results. Existing
-producer captures stay under `survey/`; selected release logs and probe source
+producer captures stay under `survey/`; compact observations and probe source
 may be retained beside a Research Note with artifact hashes and documented
 redactions. Coordination handoffs link to the notes. Recovered historical
 reports remain distinct from direct captures and fresh execution receipts.
+
+## Minimum retained evidence
+
+Keep reproduction conditions and the smallest observation needed to assess the
+claim. Compression alone is not a reason to retain an output.
+
+| Artifact | Default retention |
+| --- | --- |
+| Reproducer, synthetic inputs, schema, source revision, runtime manifest and command | Keep the canonical implementation or a source-pinned input; avoid duplicate writable producers |
+| Ordinary build, lint, test and successful command output | Keep the command, source identity, scope and exit status; store full logs in task scratch or CI artifacts |
+| Large derived report | Keep a claim-specific projection and reproduction command; retain the full graph only when a test or unresolved investigation consumes it |
+| Managed result or unexpected runtime failure | Keep minimal redacted input/result pairs, observation time and runtime identity; an input alone does not preserve what an earlier service returned |
+| Rolling official page | Prefer a canonical URL, retrieval metadata and reviewed source revision; retain a minimal historical excerpt or snapshot only when a dated content difference is part of the claim |
+| Regression fixture | Keep the data actually consumed by tests, including compressed wire inputs when useful; it is not an ordinary test log |
+
+A pinned Omni or Emulator image makes another execution possible, but does not
+recreate every historical SDK, optimizer, timing or generated-name observation.
+Conversely, a prior managed observation cannot be recreated merely by keeping
+the SQL: the service rolls forward. This justifies compact observations rather
+than complete execution transcripts for every successful run.
+
+When retiring tracked artifacts, first check consumers and hashed provenance.
+Preserve the dated conclusion and failure status, update live links and hash
+manifests, and record the original commit/path with the compact replacement.
+Do not rewrite Git history or retain a dangling path as current evidence. The
+[November 12 integration](../research/write-analysis/mixed-transactions-and-evidence-20261112.md)
+applies this policy to redundant mutation-count reports and logs. The
+[historical retention review](../research/runtime-verification/research-evidence-retention-20261112.md)
+also covers API metadata, Go test output and duplicate captures. Preserve the
+original acquisition/import hash as historical provenance; record a distinct
+current retained hash and transformation instead of silently replacing the
+meaning of the old receipt. Other captures retain their scope until separately
+reviewed.
 
 ## Legacy repository disposition
 
@@ -116,3 +149,13 @@ This is a reproducibility criterion, not authorization to delete the checkout.
 [^survey-import-provenance]: [`survey/import-provenance.json`](../../survey/import-provenance.json)
     is strict machine-readable provenance. It validates the initial imported
     subtree rather than pretending later retained development has the same tree.
+
+## Historical navigation
+
+The [runtime index](../research/runtime-verification/index.md) links current
+selected investigations and retained historical notes. Separate
+[managed](../research/runtime-verification/managed/index.md),
+[Omni](../research/runtime-verification/omni/index.md) and
+[Emulator](../research/runtime-verification/emulator/index.md) timelines retain
+observation and correction dates. Appending history does not change the
+selected captures or analyzer projection policy described here.

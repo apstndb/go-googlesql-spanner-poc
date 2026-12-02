@@ -48,6 +48,7 @@ Use the Go toolchain declared in `go.mod`.
 ```sh
 mise run lint
 mise run check-mod-tidy
+mise run check-standalone-builds
 mise run govulncheck
 mise run pre-push
 go test ./...
@@ -62,8 +63,8 @@ go run ./cmd/spanner-analyzer --ddl testdata/order-proto-schema.sql \
 ```
 
 Run `mise run hooks-install` once per clone to activate the versioned pre-push
-hook. It invokes `mise run pre-push`, which is the same tidy, lint, and
-govulncheck gate used by CI. CI remains authoritative because local hooks can
+hook. It invokes `mise run pre-push`, which is the same tidy, standalone-build,
+lint, and govulncheck gate used by CI. CI remains authoritative because local hooks can
 be bypassed.
 
 Run `gofmt` on edited Go files. Run the per-module tests above (at least the
@@ -105,6 +106,13 @@ Keep tests close to the code under test:
 - Query generator behavior: `internal/querygen/*_test.go`
 - Query generator CLI and integration behavior: `cmd/spanner-query-gen/*_test.go`
 
+When a new Spanner GoogleSQL function appears in documentation or on a
+runtime, add a minimal reproducible SQL case in a new dated batch and link
+it from the runtime index. Follow the [typed function atlas](knowledge/research/runtime-verification/seek-type-function-atlas-20261202.md)
+for the function index and evidence format. Where valid, test the function on
+the key and on the bound value. Record the runtime and the operators that own
+the seek, split and residual conditions, or why the case could not run.
+
 Prefer focused regression tests using small inline DDL. For proto tests, use
 the descriptor fixture at:
 
@@ -115,7 +123,7 @@ testdata/protos/order_descriptors.pb
 ## Documentation Guidelines
 
 The [`knowledge/`](knowledge/index.md) directory is the repository's embedded
-OKF v0.2 bundle. Keep canonical command, design, and status documents at their
+OKF v0.3 bundle. Keep canonical command, design, and status documents at their
 repository-native paths; represent them in OKF through concepts and links
 instead of copying their bodies. Author new substantive research directly
 under [`knowledge/research/<area>/`](knowledge/research/index.md) as `Research Note`
@@ -125,6 +133,11 @@ there. Save Emulator and Spanner Omni verification findings under
 [`knowledge/research/runtime-verification/`](knowledge/research/runtime-verification/index.md),
 with runtime identity and retained evidence. Use `.cursor/handoffs` for
 coordination and links to those notes, not as the canonical result store.
+Retain reproduction inputs and compact dated observations, rather than routine
+build/test logs or redundant full reports; gzip does not change this policy.
+Keep full command logs in task scratch or CI artifacts. Preserve meaningful
+failure details and source/runtime identities, and check consumers and hashes
+before retiring evidence. See [Evidence lifecycle](knowledge/concepts/evidence-lifecycle.md#minimum-retained-evidence).
 When adding or removing tracked Markdown outside the bundle, update
 [`knowledge/references/repository-documents.md`](knowledge/references/repository-documents.md).
 Every non-`index.md` concept inside the bundle must have parseable YAML

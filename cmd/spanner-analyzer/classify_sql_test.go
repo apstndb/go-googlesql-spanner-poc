@@ -1,0 +1,119 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/goccy/go-yaml"
+)
+
+func TestClassifySQLFilePreservesStatementOrderAndSource(t *testing.T) {
+	const create = "CREATE TABLE Events (Id INT64 NOT NULL, Note STRING(MAX)) PRIMARY KEY (Id)"
+	const insert = "@{OPTIMIZER_VERSION=7} INSERT INTO Events (Id, Note) VALUES (1, '雪;a\tb')"
+	const selectSQL = "SELECT /* keep ; comment */\r\n\tNote FROM Events"
+	const alter = "ALTER TABLE Events ADD COLUMN Extra STRING(MAX)"
+	const graph = "GRAPH G MATCH (n) RETURN n.Id"
+	const call = "CALL ProcedureName()"
+	source := "-- setup; ignored\r\n  " + create + ";\r\n" + insert + "; " + selectSQL +
+		"; -- line comment; ignored\n\t" + alter + ";\n" + graph + ";\n" + call + "; -- trailing comment\n"
+
+	path := filepath.Join(t.TempDir(), "mixed.sql")
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text, err := runClassifySQLCLI(path, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report sqlFileReport
+	if err := json.Unmarshal([]byte(text), &report); err != nil {
+		t.Fatal(err)
+	}
+	expected := []struct {
+		kind, sql    string
+		line, column int
+	}{
+		{"ddl", create, 2, 3},
+		{"dml", insert, 3, 1},
+		{"query", selectSQL, 3, len(insert) + 3},
+		{"ddl", alter, 5, 2},
+		{"query", graph, 6, 1},
+		{"other", call, 7, 1},
+	}
+	if report.Source != path || len(report.Statements) != len(expected) {
+		t.Fatalf("unexpected inventory: %+v", report)
+	}
+	for i, want := range expected {
+		start := strings.Index(source, want.sql)
+		got := report.Statements[i]
+		if got != (sqlFileStatement{
+			Ordinal: i + 1, Kind: want.kind, StartByte: start, EndByte: start + len(want.sql),
+			Line: want.line, Column: want.column, SQL: want.sql,
+		}) {
+			t.Fatalf("statement %d: %+v", i+1, got)
+		}
+	}
+	yamlText, err := runClassifySQLCLI(path, "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := yaml.YAMLToJSON([]byte(yamlText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var yamlReport sqlFileReport
+	if err := json.Unmarshal(data, &yamlReport); err != nil || !reflect.DeepEqual(report, yamlReport) {
+		t.Fatalf("YAML inventory differs from JSON: %+v, %v", yamlReport, err)
+	}
+}
+
+func TestClassifySQLStatementSpansIncludeAllTokens(t *testing.T) {
+	const create = "CREATE CHANGE STREAM cs FOR ALL"
+	const query = "SELECT 1, 2,"
+	const alter = "ALTER CHANGE STREAM cs SET FOR ALL"
+	src := ";; " + create + ";\n" + query + " /* trailing ; */;\r\n" + alter
+	got, err := classifySQLStatements("spans.sql", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []sqlFileStatement{
+		{Ordinal: 1, Kind: "ddl", StartByte: 3, EndByte: 3 + len(create), Line: 1, Column: 4, SQL: create},
+		{Ordinal: 2, Kind: "query", StartByte: 5 + len(create), EndByte: 5 + len(create) + len(query), Line: 2, Column: 1, SQL: query},
+		{Ordinal: 3, Kind: "ddl", StartByte: len(src) - len(alter), EndByte: len(src), Line: 3, Column: 1, SQL: alter},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("incorrect statement spans: got %+v, want %+v", got, want)
+	}
+}
+
+func TestClassifySQLDoesNotReturnPartialInventoryOnParseError(t *testing.T) {
+	if got, err := classifySQLStatements("mixed.sql", "SELECT 1; SELECT FROM;"); err == nil || got != nil || !strings.Contains(err.Error(), "mixed.sql") {
+		t.Fatalf("partial inventory or missing diagnostic: %v, %v", got, err)
+	}
+	if got, err := classifySQLStatements("mixed.sql", "-- invalid UTF-8: \xff\nSELECT 1"); err == nil || got != nil {
+		t.Fatalf("invalid UTF-8: got %v, %v", got, err)
+	}
+	if got, err := classifySQLStatements("bom.sql", "\uFEFFSELECT 1"); err == nil || got != nil || !strings.Contains(err.Error(), "byte-order mark") {
+		t.Fatalf("UTF-8 BOM: got %v, %v", got, err)
+	}
+	if got, err := classifySQLStatements("empty.sql", "-- no statements\n"); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty inventory: got %v, %v", got, err)
+	}
+}
+
+func TestClassifySQLFlagsRejectOtherAnalysisInputs(t *testing.T) {
+	flags := flag.NewFlagSet("test", flag.ContinueOnError)
+	flags.String("sql-file", "", "")
+	flags.String("ddl", "", "")
+	if err := flags.Parse([]string{"--sql-file=mixed.sql", "--ddl=schema.sql"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateClassifySQLFlags(flags); err == nil || !strings.Contains(err.Error(), "--ddl") {
+		t.Fatalf("conflicting flags: %v", err)
+	}
+}

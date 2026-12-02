@@ -12,6 +12,7 @@ asset_families:
   - id: runtime-target-contract
     paths:
       - runtime_targets.json
+      - cmd/spanner-query-gen/internal/runtimepins/pins.generated.json
   - id: okf-publication-contract
     paths:
       - tools/okf-check/publication-inventory.json
@@ -39,6 +40,8 @@ asset_families:
       - survey/infoschem/evidence/omni/*/*.json
       - survey/infoschem/evidence/emulator/*/*.json
       - survey/spannersys/evidence/*.json
+      - survey/spannersys/evidence/managed/*.json
+      - survey/spannersys/evidence/omni/*/*.json
   - id: executable-plan-evidence
     paths:
       - tools/spanner-query-plan-shape/*_cases.go
@@ -49,6 +52,15 @@ asset_families:
     paths:
       - cmd/spanner-query-gen/testdata/plan_fixtures/*.json
       - testdata/querygen.yaml
+  - id: write-accounting-fixtures
+    paths:
+      - testdata/mutation-count/*.json
+      - testdata/mutation-count/*.json.gz
+      - testdata/mutation-count/*.sql
+      - testdata/mutation-count/*.yaml
+      - tools/mutation-count-lab/testdata/*.json.gz
+      - tools/mutation-count-lab/testdata/*.json
+      - tools/mutation-count-lab/testdata/*.sql
   - id: analyzer-fixtures
     paths:
       - testdata/*.sql
@@ -69,13 +81,16 @@ they do not assert that every matching file supports every related claim.
 
 The [`schemas`](../../schemas/) directory contains the machine-readable
 contracts for the mutable `v0alpha1` plan-vocabulary formats and the `v1alpha`
-query-generator configuration, plan-report, and plan-contract formats. The
+query-generator configuration, full plan-report, plan-summary, and plan-contract formats. The
 schema files remain the canonical definitions.
 
 The [`runtime_targets.json`](../../runtime_targets.json) contract centralizes
 the descriptive release tags and platform-specific OCI manifest digests used
 by every Emulator and Omni test or capture path. A tag remains human-readable;
 the digest is the execution identity.
+The CLI bundles a generated copy so installed binaries can cold-start from an
+external project. Its bytes are checked against the canonical registry by the
+tools module; it is not a second editable pin source.
 
 ## Plan vocabulary
 
@@ -116,7 +131,11 @@ type registry with matching managed and Omni observations, explicit
 default-deny entries, capture provenance, and documentation-conflict sidecars.
 Its producer-owned JSON Schema and redacted managed/Omni captures are retained
 in the nested [`survey`](../../survey/) module. Spanalyzer validates the
-consumed prerelease contract without creating a second schema authority.
+consumed prerelease contract without creating a second schema authority. The active
+[manifest v0alpha2 schema](../../survey/schemas/spanner-sys-manifest.v0alpha2.schema.json)
+identifies the in-repository exporter; the existing v0alpha1 schema remains
+historical. The newer managed captures describe current registry coverage,
+while the SYS analyzer projection keeps its selected common observations.
 
 ## Survey provenance and evidence
 
@@ -151,6 +170,36 @@ The query-generator fixture family includes the representative
 [`plan_fixtures`](../../cmd/spanner-query-gen/testdata/plan_fixtures/) used by
 plan-report and classification tests, plus the repository's
 [`querygen.yaml`](../../testdata/querygen.yaml) example configuration.
+
+## Write-accounting fixtures
+
+The [workflow configuration](../../testdata/mutation-count/querygen.yaml),
+[scenario facts](../../testdata/mutation-count/scenarios.json) and
+[count contracts](../../testdata/mutation-count/contracts.yaml) are executable
+examples of the integrated CLI feature. Unit and optional Omni integration
+checks exercise them; their [usage](../../cmd/spanner-query-gen/README.md#runnable-mutation-count-workflow)
+separates offline refinement from explicit fixture commits.
+
+The [mixed-transaction input](../../testdata/mutation-count/transaction.json),
+[schema](../../testdata/mutation-count/transaction.sql) and
+[cardinality facts](../../testdata/mutation-count/transaction-facts.json) exercise
+the non-executing core CLI's combined DML/buffered-Mutation scope. Their queue
+upper bound remains unknown; they do not assert a universal Send coefficient.
+
+The experimental [mutation-count lab](../../tools/mutation-count-lab/) retains
+compressed primary local-runtime receipts alongside small wire-input and DDL
+examples. The [runtime note](../research/runtime-verification/mutation-count-20261110.md)
+links the producer, identity receipt and derived comparison. Calibration
+fixtures do not independently establish managed-service behavior.
+The [managed fixture](../../testdata/mutation-count/managed-20261110.json.gz)
+and its [dated note](../research/runtime-verification/mutation-count-managed-20261110.md)
+retain a separate source, partial-completion boundary and verified cleanup.
+The [expanded queue corpus](../../testdata/mutation-count/managed-queues-20261110.json.gz)
+is separately scoped in its [matrix note](../research/runtime-verification/queue-mutation-count-managed-20261110.md),
+including large successful boundary commits and unavailable query/API statistics.
+These compressed replay inputs are consumed by tests. Redundant full reports
+and ordinary logs follow the [minimum-evidence policy](../concepts/evidence-lifecycle.md#minimum-retained-evidence)
+instead of being retained merely because they compress well.
 
 ## Analyzer fixtures
 

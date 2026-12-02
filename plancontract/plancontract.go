@@ -27,6 +27,12 @@ const (
 
 	FileVersionV1Alpha = "v1alpha-plan-contracts"
 	EvaluatorVersionV1 = "v1"
+	// EvaluatorVersionV2 isolates runtime evaluation errors per contract.
+	// V1 identifies historical artifacts whose evaluator aborted the whole batch.
+	EvaluatorVersionV2 = "v2"
+	// V3 adds independent, conditional mutation-count inputs to CEL.
+	EvaluatorVersionV3      = "v3"
+	CurrentEvaluatorVersion = EvaluatorVersionV3
 
 	StabilityNormalized = "normalized_operator"
 	StabilityRawPlan    = "raw_query_plan"
@@ -39,11 +45,12 @@ const (
 	FailureKindClassificationUnknown = "classification_unknown"
 	ReasonTargetNotFound             = "target_not_found"
 	ReasonTargetError                = "target_error"
+	ReasonEvaluationError            = "evaluation_error"
 )
 
 const (
 	IdentifierPattern = `[A-Za-z_][A-Za-z0-9_]*`
-	TargetIDPattern   = `^query/` + IdentifierPattern + `(#inner)?$`
+	TargetIDPattern   = `^(query|write)/` + IdentifierPattern + `(/variant/[A-Za-z0-9_-]+)?(#inner)?$`
 )
 
 var (
@@ -127,6 +134,7 @@ type OptimizerEffective struct {
 
 // Query is the per-query contract evaluator input projection.
 type Query struct {
+	MutationCounts        map[string]MutationCountEvidence
 	TargetID              string
 	Name                  string
 	Catalog               string
@@ -141,17 +149,21 @@ type Query struct {
 	OperatorFamilyCounts  map[string]int
 	NormalizedOperators   []Operator
 	OperatorEdges         []OperatorEdge
+	AccessPaths           []AccessPath
 	Error                 string
-	OptimizerNotPinned    bool
-	PlanEnvironmentNotes  []string
-	ClassificationNotes   []Diagnostic
-	RawPlan               *spannerpb.QueryPlan
+	// OptimizerNotPinned refers to the requested optimizer version. Statistics
+	// package pinning is diagnosed independently from Report.Optimizer.
+	OptimizerNotPinned   bool
+	PlanEnvironmentNotes []string
+	ClassificationNotes  []Diagnostic
+	RawPlan              *spannerpb.QueryPlan
 }
 
 // Operator is the normalized operator view used by stable predefined contracts.
 type Operator struct {
 	Index               int32          `json:"index" yaml:"index"`
 	DisplayName         string         `json:"display_name" yaml:"display_name"`
+	Expression          string         `json:"expression,omitempty" yaml:"expression,omitempty"`
 	Family              string         `json:"family" yaml:"family"`
 	ExecutionMethod     string         `json:"execution_method,omitempty" yaml:"execution_method,omitempty"`
 	IteratorType        string         `json:"iterator_type,omitempty" yaml:"iterator_type,omitempty"`
@@ -180,6 +192,7 @@ type OperatorEdge struct {
 	ChildIndex  int32  `json:"child_index" yaml:"child_index"`
 	Type        string `json:"type,omitempty" yaml:"type,omitempty"`
 	Variable    string `json:"variable,omitempty" yaml:"variable,omitempty"`
+	Expression  string `json:"expression,omitempty" yaml:"expression,omitempty"`
 }
 
 // Diagnostic records plan normalization or classification warnings.
@@ -338,7 +351,10 @@ func compileContracts(contracts File) ([]compiledContract, error) {
 	return compiled, nil
 }
 
-// Evaluate evaluates contracts against a plan report projection.
+// Evaluate evaluates contracts against a plan report projection using
+// CurrentEvaluatorVersion. Invalid contract configuration returns an error
+// before evaluating any targets. Runtime errors instead produce a not_evaluated
+// evaluation with ReasonEvaluationError, preserving the rest of the batch.
 func Evaluate(report Report, contracts File) (ApplyResult, error) {
 	// Validate the complete input before target lookup; unavailable targets must
 	// not hide malformed contracts. Reuse the compiled programs in evaluation.
@@ -350,7 +366,14 @@ func Evaluate(report Report, contracts File) (ApplyResult, error) {
 	for _, contract := range compiled {
 		evaluation, err := evaluateContract(report, contract)
 		if err != nil {
-			return ApplyResult{}, err
+			evaluation.Name = contract.Name
+			if evaluation.TargetID == "" {
+				evaluation.TargetID = strings.TrimSpace(contract.Target)
+			}
+			evaluation.Stability = stabilityFor(contract.Contract)
+			evaluation.Status = StatusNotEvaluated
+			evaluation.Reason = ReasonEvaluationError
+			evaluation.Error = err.Error()
 		}
 		evaluations = append(evaluations, evaluation)
 	}
@@ -358,7 +381,7 @@ func Evaluate(report Report, contracts File) (ApplyResult, error) {
 	summary.EnvironmentWarnings = EnvironmentWarnings(report)
 	return ApplyResult{
 		FileVersion:      contracts.Version,
-		EvaluatorVersion: EvaluatorVersionV1,
+		EvaluatorVersion: CurrentEvaluatorVersion,
 		Evaluations:      evaluations,
 		Summary:          summary,
 	}, nil
@@ -383,7 +406,7 @@ func evaluateContract(report Report, contract compiledContract) (Evaluation, err
 		baseEvaluation.Reason = ReasonTargetNotFound
 		return baseEvaluation, nil
 	}
-	if query.Status != "" && query.Status != "ok" {
+	if query.Status != "" && query.Status != "ok" && (len(query.MutationCounts) == 0 || !mutationCountOnlyContract(contract)) {
 		baseEvaluation.Query = query.Name
 		baseEvaluation.TargetID = queryTargetID(query)
 		baseEvaluation.Scope = query.Scope
@@ -399,7 +422,7 @@ func evaluateContract(report Report, contract compiledContract) (Evaluation, err
 	for _, predicate := range contract.predicates {
 		result, err := evaluatePredicate(query, predicate)
 		if err != nil {
-			return Evaluation{}, err
+			return evaluation, err
 		}
 		if result.Status == StatusFail {
 			evaluation.Status = StatusFail
@@ -409,7 +432,7 @@ func evaluateContract(report Report, contract compiledContract) (Evaluation, err
 	if expression := strings.TrimSpace(contract.CEL); expression != "" {
 		matched, err := evaluateCEL(report, query, contract.program)
 		if err != nil {
-			return Evaluation{}, fmt.Errorf("plan contract %s cel: %w", contract.Name, err)
+			return evaluation, fmt.Errorf("plan contract %s cel: %w", contract.Name, err)
 		}
 		result := RuleResult{
 			Rule:       "cel",
@@ -881,6 +904,8 @@ func newCELEnv() (*cel.Env, error) {
 		cel.Variable("query", cel.DynType),
 		cel.Variable("operators", cel.ListType(cel.DynType)),
 		cel.Variable("operator_edges", cel.ListType(cel.DynType)),
+		cel.Variable("access_paths", cel.ListType(cel.DynType)),
+		cel.Variable("mutation_counts", cel.MapType(cel.StringType, cel.DynType)),
 		cel.Variable("operator_families", cel.ListType(cel.StringType)),
 		cel.Variable("operator_family_counts", cel.MapType(cel.StringType, cel.IntType)),
 		cel.Variable("optimizer", cel.DynType),
@@ -899,6 +924,8 @@ func celActivation(report Report, query Query) map[string]interface{} {
 		"query":                  celQuery(query),
 		"operators":              celOperators(query.NormalizedOperators),
 		"operator_edges":         celOperatorEdges(query.OperatorEdges),
+		"access_paths":           celAccessPaths(query.AccessPaths),
+		"mutation_counts":        celMutationCounts(query.MutationCounts),
 		"operator_families":      query.OperatorFamilies,
 		"operator_family_counts": OperatorFamilyCountsOrEmpty(query.OperatorFamilyCounts),
 		"optimizer": map[string]interface{}{
@@ -941,6 +968,7 @@ func celOperators(operators []Operator) []map[string]interface{} {
 		out = append(out, map[string]interface{}{
 			"index":                 operator.Index,
 			"display_name":          operator.DisplayName,
+			"expression":            operator.Expression,
 			"family":                operator.Family,
 			"execution_method":      operator.ExecutionMethod,
 			"iterator_type":         operator.IteratorType,
@@ -974,6 +1002,7 @@ func celOperatorEdges(edges []OperatorEdge) []map[string]interface{} {
 			"child_index":  edge.ChildIndex,
 			"type":         edge.Type,
 			"variable":     edge.Variable,
+			"expression":   edge.Expression,
 		})
 	}
 	return out
@@ -1007,6 +1036,8 @@ func TargetID(queryName, scope string) string {
 	switch Scope(scope) {
 	case "external_query.inner":
 		return "query/" + queryName + "#inner"
+	case "write":
+		return "write/" + queryName
 	default:
 		return "query/" + queryName
 	}

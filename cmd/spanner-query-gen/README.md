@@ -50,6 +50,23 @@ five-module layout.
   is a developer-only Spanner Omni probe for inspecting raw query plan shapes
   before changing operator normalization or plan contracts.
 
+## Find a workflow
+
+| Task | Section |
+| --- | --- |
+| Generate, check, or explain queries | [Usage](#usage) |
+| Configure catalogs and emitted Go | [Minimal Config](#minimal-config) |
+| Analyze and explicitly measure mutation counts | [Runnable mutation-count workflow](#runnable-mutation-count-workflow) |
+| Choose among finite SQL variants | [Closed SQL choices](#closed-sql-choices) |
+| Compare seekable key sizes | [Compare seekable key sizes](#compare-seekable-key-sizes) |
+| Evaluate plan-report contracts | [Plan-report contracts](#plan-report-contracts) |
+| Analyze federated queries | [EXTERNAL_QUERY](#external_query) and [Spanner External Datasets](#spanner-external-datasets) |
+| Generate Mutation API or DML writes | [Writes](#writes) |
+
+For the lightweight analyzer command, use the
+[analyzer guide](../spanner-analyzer/README.md). Repository-wide build, test, and
+runtime selection instructions live in the [development guide](../../DEVELOPMENT.md).
+
 ## Usage
 
 Run these examples from the repository root. The generation and check commands
@@ -112,7 +129,136 @@ Spanner mutations and DML statements. The explicit
 surface and are rejected in v1alpha.
 
 `explain-plan` prints the resolved generation plan as YAML, JSON, or a human
-summary. The default machine-readable plan omits heavy audit-only projection
+summary. It continues after individual query/write planning errors, retaining
+later result fields and reporting failures in `planning_errors`. Structured
+output has top-level `status: ok | partial` and query `status: ok | error`; an
+error query includes `error` and no result fields. For a failed target, only
+its input identity and error are reliable. A partial plan can omit unavailable
+package, catalog, struct or write metadata; independent plan-wide failures are
+also recorded instead of being silently ignored. The command writes the report
+before returning nonzero for any planning error. Config parse errors remain
+fatal. `generate` and `check` continue to require a fully valid generation plan.
+
+Configured writes additionally expose `mutation_counts` in structured
+`explain-plan` output, separately for Mutation API and DML methods. Each preview
+report retains schema intervals and per-index contributions. Full-key DML
+updates/deletes include the possibility of matching zero rows. Missing runtime
+values stay unknown, rather than being interpreted as SQL NULL. Unsupported
+accounting metadata is retained in `mutation_count_error` without losing an
+otherwise valid write plan. This projection performs no database reads or
+writes. Both `explain-plan` and `plan-report` accept `--mutation-facts-file`
+(one-row scenarios keyed by write name and API) and `--mutation-indexes-file`
+(complete regular-index snapshots keyed by catalog). Relative input paths use
+the config directory. Unknown names, malformed facts and mismatched DDL digests
+fail explicitly. Mutation units do not measure bytes or latency.
+
+A facts file has the following preview shape. Values use Spanner wire encodings,
+including decimal strings for INT64. Each method has its own starting state:
+
+```json
+{
+  "writes": {
+    "UpdateEvent": {
+      "mutation": {
+        "values": {"Shard": "1", "Id": "2", "Active": true},
+        "facts": [{"exists": true, "old": {"Shard": "1", "Id": "2", "Active": false}}],
+        "seed_dml": [
+          "DELETE FROM Events WHERE Shard=1 AND Id=2",
+          "INSERT INTO Events(Shard,Id,Active) VALUES(1,2,FALSE)"
+        ]
+      }
+    }
+  }
+}
+```
+
+An index file has this preview shape; include every actual regular secondary
+index with its observed physical name, flags and declared key/stored columns:
+
+```json
+{
+  "catalogs": {
+    "app": {
+      "schema_sha256": "<DDL SHA-256>",
+      "indexes": [{
+        "table": "Events", "name": "EventsByActive",
+        "type": "INDEX", "state": "READ_WRITE",
+        "unique": false, "null_filtered": false, "managed": false,
+        "columns": ["Active"], "stored": ["Note"]
+      }]
+    }
+  }
+}
+```
+
+This is a completeness/freshness assertion for the exact DDL bytes. The core
+analyzer's `schema_sha256` identifies those bytes. Canonical JSON fields use
+snake_case; the older `NullFiltered` spelling remains an input alias, and
+contradictory aliases fail. Refinement rejects a plan built from different DDL
+and leaves the original plan unchanged if any supplied input is invalid.
+`plan-report` also reads its
+new database's regular-index metadata and shares the reconciled physical names
+and inferred FK selectors with `access_paths`. A supplied snapshot with different
+physical names is rejected rather than used for that new database.
+Mutation-only reporting without measurement or an eligible SQL target creates
+no database; its supplied snapshot remains a caller freshness assertion, as in
+`explain-plan`. If another target opens that catalog, the live reconciliation
+also applies to skipped writes, and a rejected snapshot removes their counts.
+
+`seed_dml` is inert during ordinary analysis. Explicit
+`plan-report --measure-mutation-counts --mutation-facts-file scenarios.json`
+commits the selected one-row Mutation/DML scenarios in command-created random
+fixture databases. It validates target values before seeding, reads the old row
+inside the measured transaction, requests CommitStats and preserves bounds,
+old-row refinement and same-execution observations separately. Seeds must reset
+the starting state for each API; they are separate commits and are excluded from
+the target's statistic. Existing databases on an attached endpoint are never the
+measurement target. Missing statistics remain unknown. Measurement errors and
+counts outside the conditional interval produce diagnostics and a nonzero exit
+after writing the artifact. A measured point describes that execution only.
+Observation timestamps remain present with `--stable` to preserve event identity.
+Mutation-only targets retain their skipped SQL PLAN status while exposing their
+independent count analysis. Both full and summary structured output include it.
+
+### Runnable mutation-count workflow
+
+The checked-in [configuration](../../testdata/mutation-count/querygen.yaml),
+[scenarios](../../testdata/mutation-count/scenarios.json) and
+[contracts](../../testdata/mutation-count/contracts.yaml) compare an indexed-key
+update, an unrelated-column update and a Mutation-only replace. From the
+repository root, first inspect schema-only intervals, then supply explicit
+old images, values and one-row cardinality assertions:
+
+```sh
+go run ./cmd/spanner-query-gen explain-plan \
+  --config testdata/mutation-count/querygen.yaml --output json --stable
+go run ./cmd/spanner-query-gen explain-plan \
+  --config testdata/mutation-count/querygen.yaml \
+  --mutation-facts-file scenarios.json --output json --stable
+```
+
+Both commands are offline. The scenario's `rows: 1` is a caller assertion for
+each API, not inferred from the presence of an old image. Each API's fixture
+seeds reset its own starting row. Explicitly measure the five target commits
+and evaluate the three count contracts on the pinned Omni runtime with:
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config testdata/mutation-count/querygen.yaml \
+  --mutation-facts-file scenarios.json --measure-mutation-counts \
+  --contracts contracts.yaml --check --summary --output json \
+  --drop-created-databases
+```
+
+This last command commits the selected fixture writes. The counts are 6 for
+the indexed-key update, 3 for the unrelated-column update and 6 for the partial
+replace on the [recorded LTS execution](../../knowledge/research/runtime-verification/mutation-count-feedback-20261112.md#latest-feedback-and-cli-revalidation).
+The replace target keeps SQL PLAN status `skipped`; its count contract still
+evaluates. These values describe these exact scenarios, not every update or
+replace. Managed, Omni and Emulator evidence remains separately identified in
+the [verification map](../../knowledge/concepts/mutation-count-analysis.md).
+
+The default machine-readable plan omits heavy audit-only projection
 matrix rows. Use `--audit` to include those rows, and `--stable` to omit
 volatile audit fields such as verification timestamps from snapshot-oriented
 output. In v1alpha, `--stable` keeps semantic fields and removes volatile audit
@@ -132,6 +278,26 @@ Catalog `proto_descriptors` are merged by descriptor file name and passed to
 Omni together with DDL, so CREATE/ALTER PROTO BUNDLE setup uses the same proto
 definitions as static query analysis; conflicting duplicate definitions fail
 before database creation.
+Random databases are retained by default on attached endpoints. This avoids
+collisions and repeated database deletion operations; it also consumes database
+capacity over successive invocations. Use `--drop-created-databases` to delete
+only the random databases created by the current command. Previously retained
+databases are never automatically evicted. When capacity is exhausted, database
+creation is recorded as a catalog/target error; choose cleanup before that point
+or remove retained databases explicitly outside this command. A command-owned
+container is removed on exit regardless of this client cleanup policy.
+Structured reports record the requested policy in `created_database_cleanup`
+(`retain` or `drop_created`). Cleanup failures are recorded in the report and
+cause a nonzero exit after the artifact has been written.
+
+Cold starts use the runtime pins bundled with the binary, independent of the
+config's location or working directory. `--runtime-targets <file>` explicitly
+overrides that registry (relative paths use the current working directory).
+The file must satisfy the same strict registry validation; invalid overrides
+fail before starting Omni. Repository maintainers update the canonical root
+`runtime_targets.json`, then run `go generate ./internal/runtimepins` from this
+module to refresh its checked bundled copy.
+
 It depends on Spanner Omni execution-plan support and is intended for review,
 testing, and prototyping. Do not treat plan contracts as production performance
 guarantees; they are review contracts for a described plan environment.
@@ -141,9 +307,29 @@ records that stable-output mode was requested while keeping semantic fields such
 as backend, config digest, SQL digest, DDL digest, canonical proto descriptor
 digest when configured, contract file digest, operator tree digest, and
 optimizer pinning status.
+For compact structured evidence, use
+`plan-report --summary --output json` (or `--output yaml`). Summary mode skips
+plan rendering and omits query SQL, variant SQL, operator lists, edges, and
+family counts. It retains target identity/status/errors, digests, variant
+choices, access paths, environment warnings, and contract results. Contracts
+still run against the full in-memory evidence, so `--check` has the same
+meaning. Summaries use `report_version: v1alpha-plan-summary-v1` and set every
+contract's `stability.replayable_from_report` to false because omitted operator
+graphs may be required for re-evaluation. Keep a full report when offline replay
+is needed. `--summary` requires JSON/YAML; Markdown retains full plan trees.
+Rendering flags have no effect in summary mode. `--stable` alone does not reduce
+plan detail. Summary mode reduces rendering and output work, but still acquires
+and normalizes plans in memory. It is not a redaction feature: access-path
+expressions and errors can retain SQL fragments.
 In v1alpha, `--require-optimizer-pinning` checks optimizer options requested by
 `plan-report` flags. It does not infer pinning from SQL statement hints, and
 `optimizer.effective` is reported as `not_recorded`.
+`queries[].optimizer_not_pinned` and `query_optimizer_not_pinned` refer to the
+requested optimizer version. With `--optimizer-version=9` alone, the remaining
+pinning warning is `statistics_package_not_pinned`; the strict
+`--require-optimizer-pinning` gate still requires both fixed values. An empty
+database without a statistics package cannot satisfy that strict gate merely
+by pinning its optimizer version.
 Moving aliases are not pins: optimizer versions `latest`, `latest_version`,
 and `default_version`, and optimizer statistics package `latest`, cause
 `--require-optimizer-pinning` to fail just like an omitted value.
@@ -162,9 +348,13 @@ fields are reliable when present; plan normalization fields are absent and are
 not successful plan evidence.
 
 `vet` validates the same plan without rendering code. Text output writes
-warning and suppression summaries to stderr and keeps stdout empty.
+error, warning and suppression summaries to stderr and keeps stdout empty.
 Machine-readable JSON/YAML output writes reports to stdout and keeps stderr
 empty unless there is a fatal CLI error.
+Planning errors are unsuppressible diagnostics scoped to the affected query or
+write, while independent package/catalog failures retain plan scope. A failed
+target does not discard later warnings or suppressions. The report is written
+before a nonzero exit; successful partial targets do not make generation valid.
 
 `config-schema` prints a JSON Schema for the public v1alpha YAML config. It is
 intended for review, editor integration, and CI checks outside this command.
@@ -184,6 +374,9 @@ The latest `plan-report` output schema is checked in at
 [`schemas/spanner-query-gen.plan-report.v1alpha.schema.json`](../../schemas/spanner-query-gen.plan-report.v1alpha.schema.json);
 regenerate it with `plan-report-schema --out` when the report YAML/JSON shape
 changes.
+The separate summary schema is checked in at
+[`schemas/spanner-query-gen.plan-summary.v1alpha.schema.json`](../../schemas/spanner-query-gen.plan-summary.v1alpha.schema.json);
+regenerate it with `plan-report-schema --summary --out`.
 The latest plan contract file schema is checked in at
 [`schemas/spanner-query-gen.plan-contracts.v1alpha.schema.json`](../../schemas/spanner-query-gen.plan-contracts.v1alpha.schema.json);
 regenerate it with `plan-contract-schema --out` when the contract file shape
@@ -228,6 +421,8 @@ Usage of spanner-query-gen plan-report-schema:
         write schema to file instead of stdout; use - for stdout
   -output string
         schema output format: json or yaml (default "json")
+  -summary
+        emit the schema for plan-report --summary
 ```
 
 Current `plan-contract-schema --help` output:
@@ -244,6 +439,8 @@ Current `plan-report --help` output:
 
 ```text
 Usage of spanner-query-gen plan-report:
+  -annotate string
+        rendered annotation: seekability (k/N compares backend width with schema key width; prefix coverage is separate)
   -backend string
         runtime backend: omni (default "omni")
   -backend-image-digest string
@@ -256,8 +453,20 @@ Usage of spanner-query-gen plan-report:
         query code generation config file (default "spanner-query-gen.yaml")
   -contracts string
         experimental plan contracts YAML file
+  -drop-created-databases
+        drop databases created by this command when closing clients; default retains random databases on attached endpoints
   -format string
         spannerplan tree format: current, traditional, or compact (default "current")
+  -index-compare string
+        compare the optimizer choice, base table and declared secondary indexes for a registered SELECT
+  -index-table string
+        table name or alias to vary for --index-compare on a join
+  -measure-mutation-counts
+        commit explicit one-row scenarios only in command-created fixture databases and check CommitStats against intervals
+  -mutation-facts-file string
+        JSON one-row scenarios keyed by write name and API
+  -mutation-indexes-file string
+        JSON complete regular-index snapshots keyed by catalog
   -optimizer-statistics-package string
         Spanner optimizer statistics package to pass to AnalyzeQuery
   -optimizer-version string
@@ -268,11 +477,80 @@ Usage of spanner-query-gen plan-report:
         fail when optimizer version or statistics package is not pinned
   -require-targets
         fail when no Spanner query targets are available
+  -runtime-targets string
+        runtime target registry file for cold starts; default uses pins bundled with this binary
+  -seek-compare string
+        compare SEEKABLE_KEY_SIZE for one registered query name or target ID
+  -seekable-key-sizes string
+        comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)
   -stable
         omit volatile metadata from report output
+  -summary
+        emit a lightweight JSON/YAML summary without rendered plans, SQL, or operator graphs
   -wrap-width int
         maximum rendered plan width; 0 disables wrapping
 ```
+
+## Compare index choices
+
+Run `plan-report --config querygen.yaml --index-compare QueryName` to compare the optimizer choice, `_BASE_TABLE`, and each declared regular secondary index for a registered direct `SELECT` query. For a direct join, add `--index-table alias` to select which joined table input to vary:
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config querygen.yaml --index-compare ListOrders --optimizer-version 9
+```
+
+For example, with a query such as:
+
+```sql
+SELECT OrderId, Region, RecordedAt, Status
+FROM Orders
+WHERE Region = @region AND RecordedAt >= @start AND Status = 'ACTIVE'
+```
+
+each variant requests a structural `PLAN` with the same query parameters and surfaces declared key positions alongside scan-owned `seek_key_predicates`, `leading_equality_prefix`, and scan-local `residual_conditions`, while leaving unavailable key metadata or `unknown` conjunct classifications explicit and keeping rejected index hints visible as error rows alongside successful plans.
+
+Every comparison variant, including `optimizer`, is rendered from the parsed SQL AST with its own per-variant SQL hash, and predicates on an implicit primary-key suffix have no declared index `key_position`.
+
+In JSON and YAML reports, base-table scans can also show report-only `relationship_hint` annotations (`index_back_join_candidate` paired with `source_index_scan` when a correlated primary-key lookup follows a secondary index scan, or `self_join_input` for repeated join inputs). Because `--index-compare` evaluates structural `AnalyzeQuery` `PLAN` shapes rather than data selectivity or execution cost, use `PROFILE` on representative data when you need latency or rows-read measurements (an opt-in `PROFILE` comparison mode remains future work).
+
+## Compare seekable key sizes
+
+Choose a registered Spanner GoogleSQL SELECT with one direct table reference
+and an explicit table `FORCE_INDEX` hint. For example, register
+`SingersInRange` with this SQL:
+
+```sql
+SELECT SingerId, FirstName, LastName
+FROM Singers@{FORCE_INDEX=SingersByFirstLastName}
+WHERE FirstName >= 'A' AND FirstName < 'C'
+  AND LastName >= 'M' AND LastName < 'T'
+  AND SingerId BETWEEN 2 AND 5
+```
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config querygen.yaml --seek-compare SingersInRange \
+  --seekable-key-sizes 0,1,2,3,4 --optimizer-version 9
+```
+
+The comparison always starts with the size omitted while keeping
+`FORCE_INDEX`. It then tests the listed sizes (default `0,1,2,3,4`, allowed
+values `0` through `16`). All variants retain the query's other hints, typed
+plan-report parameter values, and optimizer options. A query name uses its
+canonical SQL shape. To select another registered shape, pass its exact
+`target_id` from an ordinary plan report. The omitted-size row keeps that
+target ID. When using `--contracts` with a comparison, select contracts
+for the reported targets. Contracts for queries outside the comparison
+will be reported as not evaluated.
+
+Markdown includes a table with each requested and reported size, condition
+columns by scan, and the owners of `Split Range` edges. The full plans below
+the table contain the condition expressions. JSON and YAML include a
+`seek_comparison` object per variant with the source target ID, fixed index,
+requested size (`null` for omitted), and any gRPC error code. An error stays
+on the variant that produced it. This uses Omni `AnalyzeQuery` to obtain
+structural plans. Runtime counters and latency require `PROFILE`.
 
 ## Minimal Config
 
@@ -410,6 +688,24 @@ is set and otherwise falls back to testcontainers. When an Omni endpoint is
 configured, the Docker health check is skipped so tests can run without a local
 container runtime.
 
+`plan-report` retains invalid SQL targets as errors while collecting other
+queries. It acquires all optional SQL variants, DML queries configured with
+`result.cardinality: row_count` or `row_set`, and generated DML write helpers.
+DML collection is PLAN-only and explicitly rolls back. `row_count` needs no
+result struct; other result modes retain their row-struct requirement.
+
+Reports and CEL expose scan-local `access_paths` with seek and residual
+expressions, proven local column references, and catalog key facts. Full and
+summary JSON and YAML reports also list each condition's
+`unresolved_references` together with optional `reference_candidates` for
+unique exact scalar output-link matches in the plan. Pass `--annotate seekability` to format positive
+range-key metadata as `k/N` against the effective key width, including
+implicit primary-key columns on regular secondary indexes. This `k/N`
+annotation compares widths and does not prove prefix coverage, so a full-width
+value such as `2/2` can appear when only one scan-local key column is proven.
+See [Plan Contracts](PLAN_CONTRACTS.md#logical-access-paths-and-predicates)
+for scoped checks, variant IDs, and the partial-report boundary.
+
 `plan-report` uses the same Omni plan source for review artifacts. It also
 attaches to `SPANEMUBOOST_ENDPOINT_FILE` or `SPANEMUBOOST_OMNI_URI` when set:
 
@@ -457,6 +753,59 @@ SELECT 1 AS value
 +----+------------------------+
 ```
 ````
+
+## Closed SQL choices
+
+For `kind: sql` Spanner queries, `optional: sql_choice` selects exactly one
+configured fragment at each `/*?choice:NAME*/ ... /*?end*/` marker. Every
+concrete statement is analyzed and must have the same result row type. This
+is part of the mutable `v1alpha` preview.
+
+For a query with `Shard = @shard`, the following range selector permits exactly
+three branches, without inventing a branch that has neither bound:
+
+```yaml
+sql: |
+  SELECT Id FROM Events WHERE Shard = @shard
+  /*?choice:bounds*/ AND CreatedAt BETWEEN @start AND @end /*?end*/
+params:
+- {name: shard, type: INT64}
+- {name: start, type: TIMESTAMP}
+- {name: end, type: TIMESTAMP}
+- name: bounds
+  type: STRING
+  optional: sql_choice
+  default: both
+  choices:
+    both: " AND CreatedAt BETWEEN @start AND @end"
+    start: " AND CreatedAt >= @start"
+    end: " AND CreatedAt <= @end"
+```
+
+The generated params struct has a string `Bounds` selector and `time.Time`
+values for `Start` and `End`. An empty selector uses `default`; an unknown key
+panics, matching the existing closed `orderby_choice` builder behavior. Only
+the selected branch's real bind parameters enter the statement. Selectors
+never become Spanner bind parameters. Bind names in comments and quoted text
+are ignored. Values in choice fragments must be declared as required params;
+the selector determines which values apply.
+
+A second independent selector can choose `AND Active = "1"` or
+`AND Pending = "1"`, producing six statements with the range selector. Put
+correlated decisions into one selector rather than declaring independent
+axes. Independent `omit_when_null` and `omit_when_empty` blocks still compose
+with choices; the total is limited to 4,096 variants. Plan reports retain each
+choice assignment, SQL digest and omitted binding list.
+
+`null_is_null` retains a predicate and compares NULL safely. Use
+`omit_when_null` to remove that predicate when no value is supplied. SQL choice
+does not change either meaning, and `orderby_choice` remains available for
+closed ORDER BY clauses. Open runtime ORDER BY expressions, table names,
+projection lists and INSERT columns need an explicit finite allowlist before
+they can be verified this way. Use separate named queries when row types
+differ. Row-count DML and BigQuery optional variants remain unsupported.
+
+## Plan-report contracts
 
 `plan-report` also has an experimental contract check mode. Plan contracts live
 in a separate `v1alpha-plan-contracts` YAML file so the main
@@ -507,10 +856,12 @@ direct `forbid.operator_family` rules, CEL inputs, normalized topology fields,
   `kind: table`, or `kind: index` SQL
 - included: `kind: external_query` `inner_sql`, because the inner query is
   Spanner SQL
-- excluded: BigQuery outer SQL, BigQuery external dataset bindings, and writes
-  until future DML/mutation plan support exists
+- included: configured DML with `row_count` / `row_set`, and generated write
+  helpers with the `dml` method; PLAN acquisition rolls back without executing
+- excluded: BigQuery outer SQL, BigQuery external dataset bindings, and
+  mutation-only write helpers
 
-Machine-readable reports include `plan_source.api: analyze_query`,
+Full machine-readable reports include `plan_source.api: analyze_query`,
 `plan_source.render_tool: spannerplan`, backend identity fields with
 `source: runtime_targets` for a command-owned Omni cold-start pin,
 `source: manual` when `--backend-version` / `--backend-image-digest` supplied
@@ -541,6 +892,14 @@ are no targets excluded from the report target set. Skipped targets appear in
 target/input identity fields and the error message are reliable; SQL, DDL, and
 proto descriptor digests are reliable only when present, and plan
 normalization fields are absent.
+
+Contract evaluator `v2` isolates runtime CEL errors such as an out-of-bounds
+`access_paths[0]`. The affected contract is `not_evaluated` with
+`reason: evaluation_error` and an error message; other contracts and acquired
+plans remain in the artifact. `--check` fails for this state. Contract syntax,
+type-checking, and configuration errors still fail before backend startup.
+Historical `v1` artifacts retain their original evaluator identity. Guard
+optional access with checks such as `size(access_paths) > 0` before indexing.
 
 ```yaml
 queries:

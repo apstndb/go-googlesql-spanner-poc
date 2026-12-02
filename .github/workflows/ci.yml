@@ -39,11 +39,14 @@ jobs:
       - name: Check go mod tidy
         run: mise run check-mod-tidy
 
+      - name: Build each module without workspace replacements
+        run: mise run check-standalone-builds
+
       - name: Verify survey import provenance
         working-directory: tools
         run: mise x -- go run ./survey-import-check
 
-      - name: Verify OKF v0.2 conformance
+      - name: Verify OKF v0.3 conformance
         working-directory: tools
         run: mise x -- go run ./okf-check --repo-root .. --gate conformance
 

@@ -146,7 +146,7 @@
     {
       "names": ["Distributed Outer Apply"],
       "kind": "RELATIONAL",
-      "metadata": [{"key": "subquery_cluster_node"}],
+      "metadata": [{"key": "order_preserving", "values": ["true"]}, {"key": "subquery_cluster_node"}],
       "child_links": [
         {"kind": "RELATIONAL", "type": "", "variable": "absent"},
         {"kind": "RELATIONAL", "type": "Map", "variable": "absent"},
@@ -593,7 +593,7 @@
         {"kind": "RELATIONAL", "type": "Right", "variable": "absent"},
         {"kind": "SCALAR", "type": "Condition", "variable": "absent"},
         {"kind": "SCALAR", "type": "Residual Condition", "variable": "absent"},
-        {"kind": "SCALAR", "type": "Left", "variable": "present", "multiple": false},
+        {"kind": "SCALAR", "type": "Left", "variable": "present", "multiple": true},
         {"kind": "SCALAR", "type": "Right", "variable": "present", "multiple": true}
       ]
     },

@@ -63,6 +63,14 @@ Passing `--contracts` evaluates contracts and includes results in the report
 while keeping exit code 0 on violations or unavailable targets. Adding
 `--check` makes violations and `not_evaluated` contract targets exit non-zero.
 
+Add `--summary --output json` (or `yaml`) to skip rendered plans and retain
+compact access-path and contract-result evidence. Evaluation and `--check`
+behavior stay the same. Summary artifacts use `v1alpha-plan-summary-v1` and
+always mark `stability.replayable_from_report: false`: full operator graphs are
+omitted, even when the contract tier remains `normalized_operator`. Replay
+examples below describe full reports. Use `plan-report-schema --summary` for
+the separate summary schema.
+
 `contract_summary.status` describes contract truth, not process exit status:
 it is `pass` only when every configured contract was evaluated and passed, and
 it is `fail` when any contract failed or was `not_evaluated`. Process exit is
@@ -77,9 +85,29 @@ summary status is `fail`.
 - `query/ScanSingerIDsFast`: a regular configured query target.
 - `query/ExternalQuerySingerIDs#inner`: the Spanner inner SQL of a configured
   `kind: external_query` target.
+- `write/RemoveSinger`: a configured write. Its DML helper can have a SQL PLAN.
+  Mutation-only writes retain skipped PLAN status and independently expose
+  conditional mutation-count analysis.
+- `query/ListSingers/variant/<label>`: a noncanonical optional SQL shape. The
+  suffix is the unpadded base64url encoding of the reported variant label. Copy
+  the reported ID rather than deriving it from enumeration order.
 
 Configured query and contract names are v1alpha identifiers
 (`[A-Za-z_][A-Za-z0-9_]*`) so target IDs do not need escaping.
+
+Optional queries produce every enumerated shape. The canonical all-on shape
+keeps `query/Name`; other shapes have distinct variant IDs. `variant` records
+its readable label, present/absent parameters and allowlisted ORDER BY choices.
+Omitted parameters are absent from the backend statement. A contract selecting
+the canonical ID does not automatically cover every other shape.
+
+DML queries use `result.cardinality: row_count` or `row_set`; only row_count
+can omit `result.struct`. `row_set` describes DML THEN RETURN output. Both use
+read-write `AnalyzeQuery` in PLAN mode and explicitly roll back. This collection
+path does not execute mutations. The separate, explicit `--measure-mutation-counts`
+path commits supplied one-row scenarios in command-created fixture databases;
+its result is a CommitStats observation, not PLAN or PROFILE data. The operator
+family `row_count` is separate from the config's DML result mode.
 
 Contract names must be unique within one contract file. Runtime validation
 rejects duplicate names because report consumers may use
@@ -858,6 +886,193 @@ contract_evaluations:
     replayable_from_report: true
 ```
 
+## Logical access paths and predicates
+
+`access_paths[]` joins a Scan with its unique direct Filter Scan wrapper. Its
+condition roots belong to those two nodes; predicates from another scan, a join
+or an arbitrary ancestor are not silently assigned to it. Ambiguous or unpaired
+ancestor filters make `conditions_complete` false. Check that flag before making
+an absence claim about residual conditions.
+
+Each path includes scan/filter indexes, the case-preserving `scan_target`,
+`scan_type`, `scan_target_kind`, `base_table`, and `full_scan`. The catalog adds
+`key_columns`, `declared_key_count`, stored columns and null-filtered facts for
+tables and regular secondary indexes. The legacy key-count field also accepts
+observed regular-index keys. Supplemental fields `catalog_index_name`,
+`index_origin`, `managed` and `inferred_constraint_selectors` distinguish physical
+metadata from DDL declarations and inferred FK associations. The same reconciled
+index catalog feeds mutation accounting. Generated index names come from metadata;
+constraint selectors require a unique managed-key prefix and retain their inferred
+status. Ambiguous target aliases keep unknown facts. Missing facts are empty or
+null.
+
+The JSON and YAML report fields `effective_key_columns` and
+`effective_key_count` describe the scan key derived from the schema. For a
+regular secondary index with a known base primary key, they include primary-key
+columns absent from the index key, in primary-key order. For a base table they describe its primary key. An unresolved target or
+missing key metadata results in an empty list and a null count. Managed indexes
+also leave these effective fields unknown. CEL continues to use the shared
+normalized fields, including `key_columns` and `declared_key_count`.
+
+`has_seek_condition`, `has_residual_condition`, `has_timestamp_condition` and
+`has_search_condition` come from typed child links. Their corresponding
+`*_conditions` entries retain each condition root's index, verbatim backend
+`expression`, and proven scan-local `columns`. `seek_columns` and
+`residual_columns` combine that column evidence. References are resolved through
+the owning scan's bindings, so a foreign join variable or a string literal is
+not guessed to be a local column. Empty column evidence does not prove that a
+predicate has no columns when a binding is unavailable.
+
+In CEL, `p.seek_key_predicates` splits structurally verified top-level `AND` conjunctions of scan-owned `Seek Condition` roots ordered by zero-based `key_position` over `key_columns`, with non-key or unresolved conjuncts ordered last (`key_position: null`). Predicate kinds distinguish `equality` (`=` and `IS_NOT_DISTINCT_FROM`), `range`, `in_list`, `prefix`, `null_point` (`ISNULL`), `not_null` (`ISNOTNULL` / `IS NOT NULL`), reference-free parameter or constant `guard` checks, and `unknown` conjuncts (including unresolved outer references).
+
+`p.leading_equality_prefix` counts consecutive declared keys starting at position zero constrained by `equality`; for an index on `(Region, RecordedAt)`, `Region = @region AND RecordedAt >= @start` yields `1`, while reversing equality and range yields `0`. `guard` checks neither extend nor end the equality prefix, and `null_point` does not count as equality. Incomplete scan conditions, unavailable key metadata, or any `unknown` conjunct leave `p.leading_equality_prefix` `null`.
+
+Both `Search Predicate` and `Search Condition` child links populate `has_search_condition` and `search_conditions`. A larger prefix or key width describes structural `PLAN` predicate placement only and does not by itself guarantee fewer rows read or lower latency.
+
+In direct single-`SELECT` JSON and YAML reports, base-table scans can include a report-only `relationship_hint`. When a full primary-key seek on a base table traces its unresolved seek references uniquely back to a secondary-index scan on the same base table, the base scan reports `index_back_join_candidate` paired with `source_index_scan`. When a table appears more than once in the direct SQL join, its base-table scans report `self_join_input`. Both `relationship_hint` and `source_index_scan` are report diagnostics only and are not exposed to CEL contracts.
+
+Full and summary JSON and YAML reports include an optional
+`unresolved_references` list on each scan condition. This lexically sorted,
+deduplicated list records typed backend `Reference` symbols that lack a
+recognized column binding on the owning scan. Parameters and literals never
+appear in this list.
+
+Each condition can also include an optional `reference_candidates` array,
+sorted by `reference`. Each candidate name also appears in
+`unresolved_references`. An entry appears when stripping a single leading `$`
+from the `Reference` symbol matches a unique exact `ChildLink` variable name
+across the plan with an existing scalar child node. Lookup preserves exact
+case, punctuation, and suffixes, and the entry retains the original
+`reference` string.
+
+Each candidate records `operator` and raw `PlanNode` indices in
+`operator_index` and `child_index`. Entries also include optional `link_type`
+from that output link's own raw type and optional `scan_target` from the
+candidate operator's metadata, which preserves target context in summary
+reports that omit the operator tree.
+
+Missing matches, duplicate bindings on distinct links, absent or non-scalar
+child nodes, and conflicting expression-local subquery mappings omit the
+candidate entry and leave the symbol in `unresolved_references`. The candidate
+lookup also skips references inside nested scalar or array subqueries. A
+whole-structure reference requires its own named output link.
+
+In a hash join, a Probe-side residual condition can report `K` in `columns`
+and `"$existence_filter"` in `unresolved_references` alongside a candidate
+naming the Build-side `BloomFilterBuild` operator. The join connects
+`BloomFilterBuild` through a `Build` link, and `BloomFilterBuild`'s own output
+link carries no `link_type`. The captured plan produces the following entry.
+
+```yaml
+reference_candidates:
+  - reference: "$existence_filter"
+    operator_index: 2
+    operator: BloomFilterBuild
+    child_index: 9
+```
+
+An entry identifies a named output link in the captured plan. Establishing
+table-column lineage or runtime evaluation order requires following the value
+through its operators. `reference_candidates` is report-only and leaves
+confirmed scan-local columns, CEL contract inputs, and the raw plan unchanged.
+
+`seek_columns`, `residual_columns`, and each condition's `columns` are
+duplicate-free sets serialized in lexicographic order. `key_columns` preserves
+the catalog's declared key order. For a key `(Shard, CreatedAt)`, seek evidence
+for both columns is `[CreatedAt, Shard]`; comparing those two lists for equality
+is incorrect. Use `"Shard" in p.seek_columns`, or test
+`p.key_columns[0] in p.seek_columns && p.key_columns[1] in p.seek_columns`
+after checking the key count, to verify membership for a declared prefix.
+Membership establishes the participating columns; it does not by itself prove
+range bounds, scan direction, or their runtime selectivity.
+
+`seekable_key_size` preserves raw metadata. `range_seekable_key_size` is a
+positive integer or null. In particular, zero never means "no seek": an equality
+prefix with a later key left residual can also report zero. Use typed condition
+signals and column evidence to prove that the required predicates participate.
+The reported size can differ from the number of proven scan-local columns.
+For example, both batched and unbatched Apply plans on the key
+`(Shard, Owner, Id)` reported size `3` with `[Owner, Shard]` in
+`seek_columns`. The inner `$Owner_1` reference supplied `Owner`. A separate
+comparison with `$batched_Owner` in the batched plan used the outer input
+and supplied no additional scan-local column. Inspect the condition
+expression and its bindings when a column appears to be missing.
+A `Split Range` remains under its distribution operator in the rendered
+plan and appears as a typed `operator_edges` entry in a full JSON or YAML
+report. It can coexist with `full_scan: true` on a child scan.
+Backend expression spellings remain optimizer/version sensitive; prefer column
+and topology checks over whole-expression text equality when possible.
+
+For example, these two paths can coexist in one plan:
+
+```yaml
+version: v1alpha-plan-contracts
+contracts:
+- name: ScopedSeekAndFullScan
+  target: query/LatestEvents
+  cel: |
+    access_paths.exists(p,
+      p.scan_target == "Events" && p.conditions_complete &&
+      p.has_seek_condition && "Shard" in p.seek_columns &&
+      "CreatedAt" in p.seek_columns) &&
+    access_paths.exists(p,
+      p.scan_target == "Surrogates" && p.conditions_complete &&
+      p.full_scan && !p.has_seek_condition)
+- name: LaterKeyRemainsResidual
+  target: query/EventsByShardAndId
+  cel: |
+    access_paths.exists(p,
+      p.scan_target == "Events" && p.conditions_complete &&
+      "Shard" in p.seek_columns && "Id" in p.residual_columns)
+```
+
+To reject residuals on one reviewed scan, require a matching complete path and
+`!p.has_residual_condition` in that same `exists` clause. This only describes
+scan-owned residual links; it does not assert that the entire query has no
+separate Filter operator. A whole-query `no_full_scan` contract is unsuitable
+when a different, intentionally small table is fully scanned.
+
+The access-path compatibility marker is
+`normalization.access_paths_version: v1alpha.3`. Operator and child-edge
+`expression` fields also preserve the backend short descriptions. Expressions
+participate in `operator_tree_sha256`, whose input revision is now `v1alpha.4`.
+ANN root/leaf components retain their backend scan kinds; logical ANN coalescing
+and search/vector catalog enrichment remain follow-up work. A centroid scan's
+full-scan flag must not be interpreted as a full scan of application base rows.
+
+`--annotate seekability` formats positive range-key metadata as `k/N` on a
+private copy of the plan. `k` is the backend's reported seekable width and `N`
+is the schema-derived effective key width, including implicit primary-key
+columns on regular secondary indexes. `k/N` compares widths and does not
+guarantee a constrained key prefix. Even `k == N` can appear in a skip scan
+that leaves a leading key column unconstrained. Check `seek_columns` and each
+condition's columns to confirm which scan-local columns participate.
+
+Raw plan metadata, CEL inputs, and digests keep their original values. Zero
+values, unknown effective key widths, and `k` values greater than `N` keep
+their raw metadata strings, and absent metadata stays absent.
+
+The annotation uses the pinned stock renderer and needs no external workspace
+replacement.
+
+## Partial reports
+
+Static per-query analysis errors, catalog/DDL setup failures, parameter encoding
+errors and backend PLAN errors are retained as `status: error` for their targets.
+Other eligible targets continue. A failed catalog startup is cached once for
+that batch, so dependent targets do not repeatedly create databases. Error and
+skipped targets have no successful normalization payload. Malformed config or
+contracts and invalid global runtime selection still fail before collection.
+
+Generation remains strict. `explain-plan` retains partial inspection results,
+and `plan-report` uses the same resolver per target with the required catalog
+dependency closure, so an unrelated missing DDL file cannot discard a valid
+query. Reporting errors does not make a target satisfy its contracts: `--check`
+continues to fail for an unavailable contracted PLAN target. A CEL expression
+using only `mutation_counts` can evaluate the independently available conditional
+accounting of a skipped Mutation-only target; mixing operator inputs into that
+expression keeps the missing-PLAN failure.
+
 ## CEL Inputs
 
 CEL contracts are useful for query-specific checks that are too narrow or too
@@ -871,11 +1086,31 @@ Current CEL variables:
 - `query`
 - `operators`
 - `operator_edges`
+- `access_paths`
+- `mutation_counts`
 - `operator_families`
 - `operator_family_counts`
 - `optimizer`
 - `raw_plan`
 - `raw_nodes`
+
+Evaluator revision `v3` adds `mutation_counts`, keyed by `mutation` and `dml`.
+Each entry exposes `effective.lower`, nullable `effective.upper`,
+`effective.overflow`, `effective_basis` and `disagreements`. Integer bounds retain
+INT64 precision. Unknown upper bounds are null; an observed zero is a distinct
+point. For example, a bounded conditional check is:
+
+```cel
+mutation_counts.mutation.effective.upper != null &&
+mutation_counts.mutation.effective.upper <= 80000 &&
+mutation_counts.mutation.disagreements.size() == 0
+```
+
+This checks the described successful scenario and supplied facts. It does not
+prove future affected-row counts, commit-byte limits, or server quota enforcement.
+A same-execution observation narrows only that execution. Failed or unavailable
+measurements cannot become zero, and out-of-interval observations remain visible
+without replacing the model. The report's SQL PLAN status remains independent.
 
 `raw_plan` is the in-memory `spannerpb.QueryPlan` supplied to the evaluator;
 `raw_nodes` is `raw_plan.plan_nodes`. These are evaluator inputs, not
@@ -914,7 +1149,10 @@ For `operators[]`, optional string metadata includes `execution_method`,
 Optional
 boolean metadata fields such as `scalar_aggregate` and `full_scan` default to
 `false`. For
-`operator_edges[]`, optional string fields include `type` and `variable`.
+`operator_edges[]`, optional string fields include `type`, `variable` and
+`expression`. `operators[].expression` also defaults to an empty string.
+Access-path fields are explicit in serialized reports; unknown numeric facts
+remain null in CEL rather than being coerced to zero.
 
 `scan_type` uses normalized spelling such as `table_scan`, `index_scan`,
 `batch_scan`, `search_index_scan`, `vector_index_metadata_scan`,

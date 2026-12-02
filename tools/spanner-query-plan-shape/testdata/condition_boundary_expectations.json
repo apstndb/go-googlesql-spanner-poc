@@ -39,7 +39,18 @@
     {"label":"condition-boundary/join/merge-lower-equality","patterns":[{"display_name":"Merge Join","child_links":[{"kind":"SCALAR","type":"Condition","variable":"absent"}]}]},
     {"label":"condition-boundary/join/merge-key-plus-inequality","patterns":[{"display_name":"Merge Join","child_links":[{"kind":"SCALAR","type":"Condition","variable":"absent"},{"kind":"SCALAR","type":"Residual Condition","variable":"absent"},{"kind":"SCALAR","type":"Right","variable":"present","min_count":2}]}]},
     {"label":"condition-boundary/join/apply-equality","patterns":[{"display_name":"Scan","child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
-    {"label":"condition-boundary/join/apply-key-plus-range","patterns":[{"display_name":"Scan","child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]}
+    {"label":"condition-boundary/join/apply-key-plus-range","patterns":[{"display_name":"Scan","child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/join/apply-hash-batched","patterns":[{"display_name":"Create Batch"},{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekEvents"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/join/apply-hash-row","patterns":[{"display_name":"Cross Apply"},{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekEvents"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/join/apply-hash-prefix","patterns":[{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekEvents"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/join/apply-projected-hash-batched","patterns":[{"display_name":"KeyRangeAccumulator"},{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekEvents"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/join/apply-stored-key-batched","patterns":[{"display_name":"Create Batch"},{"display_name":"KeyRangeAccumulator"},{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekEvents"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/scan/hash-parameter","patterns":[{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekEvents"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/scan/hash-literal","patterns":[{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekEvents"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/scan/nullable-equality","patterns":[{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekLogsByNote"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]},{"display_name":"Filter Scan","child_links":[{"kind":"SCALAR","type":"Residual Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/scan/null-filtered-equality","patterns":[{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekLogsByNonNullNote"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/scan/not-null-equality","patterns":[{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekLogsByOwner"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]},
+    {"label":"condition-boundary/scan/nullable-null-safe","patterns":[{"display_name":"Scan","metadata":[{"key":"scan_target","value":"SeekLogsByNote"}],"child_links":[{"kind":"SCALAR","type":"Seek Condition","variable":"absent"}]}]}
   ],
   "expected_query_errors": []
 }

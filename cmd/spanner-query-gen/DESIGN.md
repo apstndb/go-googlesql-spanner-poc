@@ -322,6 +322,27 @@ Spanner receives optimizer/operator changes before the next Omni release. It is
 not part of the primary DDL-first generation path and does not provide
 production performance guarantees.
 
+Full JSON/YAML reports retain rendered trees and normalized operator graphs for
+review and normalized-contract replay. The opt-in `--summary` projection skips
+rendering and retains compact target, digest, access-path, environment, and
+contract-result evidence under its own `v1alpha-plan-summary-v1` wire version
+and schema. Contracts evaluate before projection against the same complete
+in-memory evidence; serialized summary evaluations explicitly disable replay.
+The default full format and its replay guarantee remain unchanged.
+
+Postprocessing full JSON would still pay rendering and serialization costs.
+Omitting only the rendered string would retain the large normalized graph.
+Changing the default or relaxing the full schema would silently weaken existing
+consumers' evidence and replay assumptions. A separate summary command would
+duplicate the runtime/configuration surface. One output flag with a distinct
+artifact version avoids those tradeoffs. This optimization does not provide
+streaming collection or SQL redaction.
+
+Optimizer warnings distinguish a requested version pin from a requested
+statistics-package pin. The per-target `optimizer_not_pinned` flag concerns the
+version only; the strict environment gate continues to require both pins.
+Effective optimizer metadata is not inferred from PLAN output or SQL hints.
+
 Plan contracts are intentionally outside the main v1alpha config for now.
 They are an optional extension of `plan-report`, not part of the primary
 DDL-first `generate` / `check` / `vet` workflow. The first experimental shape is
@@ -353,6 +374,71 @@ The current experimental set covers `no_explicit_sort`, `no_full_sort`,
 `no_stream_aggregate`, plus metadata/child-link/topology rules `no_full_scan`,
 `no_full_scan_without_timestamp_condition`, `require_timestamp_condition`, and
 `no_blocking_operator_under_limit`.
+
+Evaluator `v2` keeps configuration and compilation errors fatal before backend
+startup, but represents runtime evaluation errors as per-contract
+`not_evaluated/evaluation_error` results. This preserves acquired plans and
+successful contracts and still fails `--check`. Aborting the whole artifact
+on a single data-dependent CEL error was rejected because it discards the
+evidence needed to diagnose the error. Evaluator identity changes rather than
+silently reinterpreting historical `v1` results.
+
+Runtime pin selection uses a generated, byte-checked copy of the canonical
+root registry bundled in the CLI module, with `--runtime-targets` as an explicit
+override. Searching upward from a user config was rejected because a valid
+external project and an installed binary need not live under this repository.
+There is no implicit working-directory override that could change execution
+identity unnoticed.
+
+Random database retention is an intentional default for attached endpoints:
+unique names avoid collisions while deferring deletion operation cost. An
+explicit `--drop-created-databases` policy bounds each invocation's retained
+capacity use. Automatic eviction near a guessed database limit was rejected:
+the command has no reliable ownership inventory or retention permission for
+previous invocations. Backend capacity errors remain target evidence, and
+cleanup errors remain visible after report serialization. Container ownership
+still determines whether a cold-start container is removed.
+
+Generated optional-parameter fields reject normalization collisions instead
+of adding suffixes that silently change the caller API. DTO tag values use Go
+string escaping; a tag containing a backtick uses an interpreted literal so
+the SDK receives the exact original column name.
+
+Closed arbitrary SQL alternatives use a distinct `sql_choice` mode and a
+`/*?choice:NAME*/ ... /*?end*/` marker on `kind: sql` Spanner queries. It shares
+choice enumeration, row-type verification and generated closed switches with
+`orderby_choice` while preserving that mode's ORDER BY meaning. A correlated
+range is one three-way selector (both/start/end), not two independent nullable
+axes; a closed column predicate can be another independent selector. Defaults
+select declared candidates only. Every concrete statement must analyze to the
+same row type, and the existing 4,096-variant limit applies.
+
+Bind references are lexed from each complete candidate statement at generation
+time, excluding quoted text and comments. Choice selectors are never bindings. Required value params may be
+used by only some candidates; generated builders and per-variant PLAN inputs
+omit unused values. Generated pruning dispatches by the verified variant label
+and groups identical omitted-binding sets. Fragment-local used-bind maps were
+rejected because a line comment can cross a fragment boundary and hide a later
+binding. Repeated markers still contribute one selector or presence axis to
+the label. This does not require a runtime parser. Nullable omission
+gates remain independent blocks; choice fragments require ordinary required
+bindings so two mechanisms do not compete to decide a value's presence.
+
+Separate named queries were considered and remain appropriate for different
+row shapes, but duplicate shared text and caller dispatch for same-type closed
+branches. A presence-constraint DSL would exclude invalid Cartesian points
+without naturally expressing column choice. Broadening `orderby_choice`
+would obscure an existing contract. Open SQL holes or a runtime AST factory
+cannot promise finite coverage or a uniform row shape without another
+contract, so they remain outside this preview. `null_is_null` retains NULL
+matching; omission modes remove predicates. These are separate semantics.
+
+The CLI and developer tools pin root/library dependencies to immutable published
+revisions that contain the APIs they use. Local workspace replacements and
+filesystem `replace` directives were rejected as standalone-build fixes because
+consumers cannot reproduce them. Development pseudo-versions preserve the
+experimental status without creating a stable release or tag. CI and pre-push
+build all five modules with `GOWORK=off` to exercise that dependency closure.
 
 Contract matching should use semantic predicates over a normalized operator
 family list, not full rendered-plan snapshots. The report records the rendered
@@ -1235,6 +1321,33 @@ looking up targets, and the CLI validates the contract file before SQL analysis
 or backend startup. Missing or failed targets affect evaluation availability,
 not whether a contract definition is well formed.
 
+## PLAN collection and access-path boundary
+
+`BuildQueryCodegenReportPlan` composes strict querygen resolution per target and
+catalog dependency closure; generation and explanation keep whole-config
+validation. Static failures remain target records. The CLI's injectable
+`planReportAnalyzer` owns acquisition, with one shared client or startup error
+per catalog. DML uses read-write AnalyzeQuery and explicit rollback; mutation
+helpers have no SQL PLAN target.
+
+Optional shapes are expanded by `ExpandPlanReportQueries`. The canonical shape
+keeps the base target ID; other shapes use deterministic encoded labels and
+omit absent bind parameters. The developer `spanner-query-plan-shape` tool
+currently has no querygen-config input to wire; a future adapter should reuse
+this expansion function rather than inventing a second variant protocol.
+
+`plancontract.NormalizeAccessPaths` accepts an already-collected QueryPlan and
+small schema-fact DTOs. It never imports the frontend, DDL parser or container
+packages. Scan-local Reference bindings supply conservative column evidence;
+verbatim expressions remain distinct from parsed SQL semantics. The command
+supplies table/index key and coverage facts from its existing catalog.
+
+The access-path revision is v1alpha.1 and expression-aware digest revision is
+v1alpha.4. Pre-stable normalization changes require new explicit revision IDs.
+Seekability annotations operate on a cloned plan through the stock renderer;
+raw normalization and digests always use the original plan. Physical ANN
+components are identified but logical ANN grouping remains separate work.
+
 ## CLI UX
 
 The CLI should feel like a normal generator with explicit subcommands:
@@ -1308,8 +1421,9 @@ belongs to the future rule policy layer.
 
 Current `vet` is plan validation, not a full policy engine. It should:
 
-- build the same resolved plan as code generation,
-- fail on planning errors,
+- use the same strict planner as code generation for valid inputs,
+- continue after target planning errors and fail after writing all available
+  diagnostics,
 - print implemented unsuppressed warning summaries and suppression summaries to
   stderr for the default text output while keeping stdout empty,
 - expose implemented diagnostics, unsuppressed warnings, and suppressions in
@@ -1322,6 +1436,30 @@ Current `vet` is plan validation, not a full policy engine. It should:
 Diagnostic records include `stage`, `suppressible`, and `suppressed`.
 Warning diagnostics are suppressible. Planning and config-parse errors are not
 suppressible.
+
+### Inspection after planning failures
+
+`explain-plan` and `vet` continue by default because their purpose is inspecting
+a collection. An opt-in continuation flag was considered but would leave
+existing inspection calls hiding later results. Generation and `check` remain
+strict, and config parse failures cannot be isolated into target results.
+
+The CLI first attempts the strict planner, preserving complete metadata and
+the existing fast path for valid configurations. On failure it reuses the
+existing report planner for target isolation and rebuilds the successful subset
+through the strict planner to retain bindings, warnings, suppressions, structs
+and writes. This error path can analyze successful targets again. A new public
+planner contract or a second generation resolver was rejected: command
+orchestration can use the already-published APIs, keeping standalone module
+behavior consistent without an unrelated dependency publication.
+
+Target errors are not suppressible. Cross-target namespace/DTO conflicts and
+unavailable catalog metadata remain plan-wide errors; per-target success never
+implies that the full generation package is valid. If complete metadata cannot
+be rebuilt, only available target data is emitted with the plan error.
+`explain-plan` records `status: partial`, `planning_errors`, and per-query
+status/error fields. Both commands serialize the artifact before a nonzero
+exit, and output failures take precedence over planning failures.
 
 Future `vet` work can add per-rule severity configuration, `--strict`,
 warnings-as-errors, source spans, expired suppression behavior, and custom
@@ -1454,6 +1592,30 @@ work that makes that binding safer for production review.
 - Consider template customization or plugin interfaces.
 
 ## Open Questions
+
+### Mutation-count preview
+
+The root `MutationCountAnalyzer` owns write accounting. The generator projects
+its intervals into `writes[].mutation_counts`, using resolved mutation/DML
+column lists and separate API limit scopes. It does not infer an existing row
+from a primary-key predicate: generated full-key DML has zero-or-one matched
+row bounds. The count catalog is cached by schema during plan construction.
+An unsupported accounting history emits `mutation_count_error` while preserving
+valid DTO planning. Generated Go and normal PLAN collection acquire no write
+side effects from this projection.
+
+The reusable core API retains its baseline, old-row refinement and qualified
+measurement independently. A finite maximum batch size is conditional on a
+homogeneous write and a finite per-row upper bound, and does not check bytes.
+Queue Send/Ack wire messages and queue DML are analyzed through the core API;
+this change does not add queue Send/Ack SDK generation to the `writes` config.
+Queue receive/lease queries explicitly lack caller CommitStats. Unknown internal
+effects remain unknown. The
+[alternatives and integration research](../../knowledge/research/write-analysis/mutation-count-alternatives-20261110.md)
+retain calibration and upstream-parser boundaries. No new enforcing CI contract
+is introduced by the mutable preview projection.
+
+### Remaining questions
 
 - Should generated query methods return pointers by default?
 - Should BigQuery method generation use `cloud.google.com/go/bigquery` directly

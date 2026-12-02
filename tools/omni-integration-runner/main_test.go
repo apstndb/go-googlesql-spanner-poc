@@ -4,21 +4,30 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
 func TestIntegrationSteps(t *testing.T) {
 	steps := integrationSteps("/repo")
-	if len(steps) != 2 {
-		t.Fatalf("integration step count = %d, want 2", len(steps))
+	if len(steps) != 3 {
+		t.Fatalf("integration step count = %d, want 3", len(steps))
 	}
-	if steps[0].name != "plan-shape" || steps[1].name != "query-generator" {
+	if steps[0].name != "plan-shape" || steps[1].name != "query-generator" || steps[2].name != "schema-reconstruction" {
 		t.Fatalf("integration steps = %#v", steps)
 	}
 	for _, current := range steps {
 		if len(current.args) == 0 || current.args[0] != "test" {
 			t.Errorf("step %q arguments = %v", current.name, current.args)
 		}
+	}
+}
+
+func TestUnknownOmniVersionFailsBeforeRuntimeStartup(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := run(context.Background(), []string{"--omni-version", "unregistered"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), `version "unregistered" is not pinned`) {
+		t.Fatalf("run error = %v", err)
 	}
 }
 

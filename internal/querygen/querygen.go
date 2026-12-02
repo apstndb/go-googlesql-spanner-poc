@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
+	spanalyzer "github.com/apstndb/spanalyzer"
 )
 
 type QueryCodegenConfig struct {
@@ -126,13 +127,13 @@ type QueryCodegenParam struct {
 	// internal/optparam for the full data model.
 	//
 	// Supported values: "required", "null_is_null", "omit_when_null",
-	// "omit_when_empty", "orderby_choice".
+	// "omit_when_empty", "orderby_choice", "sql_choice".
 	Optional string `json:"optional,omitempty" yaml:"optional,omitempty"`
-	// Choices is the allowlist of ORDER BY clauses for an
-	// orderby_choice param, keyed by the runtime choice key.
+	// Choices is the allowlist of SQL fragments for a choice selector,
+	// keyed by the runtime choice key. orderby_choice uses ORDER BY clauses.
 	Choices map[string]string `json:"choices,omitempty" yaml:"choices,omitempty"`
 	// Default is the choice key used when the runtime caller does not
-	// specify one. Required for orderby_choice; must match a key in
+	// specify one. Required for choice selectors; must match a key in
 	// Choices.
 	Default string `json:"default,omitempty" yaml:"default,omitempty"`
 }
@@ -204,26 +205,33 @@ type QueryCodegenPlanDigest struct {
 }
 
 type QueryCodegenPlanQuery struct {
-	Name            string                           `json:"name" yaml:"name"`
-	Catalog         string                           `json:"catalog" yaml:"catalog"`
-	Kind            string                           `json:"kind" yaml:"kind"`
-	Result          string                           `json:"result" yaml:"result"`
-	OrderBy         string                           `json:"order_by,omitempty" yaml:"order_by,omitempty"`
-	SQL             string                           `json:"sql" yaml:"sql"`
-	SQLSHA256       string                           `json:"sql_sha256" yaml:"sql_sha256"`
-	ResultStruct    string                           `json:"result_struct" yaml:"result_struct"`
-	Constants       []QueryCodegenPlanConstant       `json:"constants,omitempty" yaml:"constants,omitempty"`
-	Params          []QueryCodegenParam              `json:"params,omitempty" yaml:"params,omitempty"`
-	StarExpansion   *QueryCodegenPlanStarExpansion   `json:"star_expansion,omitempty" yaml:"star_expansion,omitempty"`
-	Relations       []QueryCodegenPlanRelation       `json:"relations,omitempty" yaml:"relations,omitempty"`
-	VetSuppressions []QueryCodegenPlanVetSuppression `json:"vet_suppressions,omitempty" yaml:"vet_suppressions,omitempty"`
-	Warnings        []QueryCodegenPlanWarning        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
-	Fields          []QueryCodegenPlanField          `json:"fields,omitempty" yaml:"fields,omitempty"`
+	ReportWriteParamColumns map[string]string             `json:"-" yaml:"-"`
+	ReportVariant           *QueryCodegenPlanQueryVariant `json:"report_variant,omitempty" yaml:"report_variant,omitempty"`
+	ReportVariantCanonical  bool                          `json:"report_variant_canonical,omitempty" yaml:"report_variant_canonical,omitempty"`
+	// Report-only failures preserve target identity without weakening generation.
+	PlanningError    string                           `json:"planning_error,omitempty" yaml:"planning_error,omitempty"`
+	ReportSkipReason string                           `json:"report_skip_reason,omitempty" yaml:"report_skip_reason,omitempty"`
+	ReportScope      string                           `json:"report_scope,omitempty" yaml:"report_scope,omitempty"`
+	Name             string                           `json:"name" yaml:"name"`
+	Catalog          string                           `json:"catalog" yaml:"catalog"`
+	Kind             string                           `json:"kind" yaml:"kind"`
+	Result           string                           `json:"result" yaml:"result"`
+	OrderBy          string                           `json:"order_by,omitempty" yaml:"order_by,omitempty"`
+	SQL              string                           `json:"sql" yaml:"sql"`
+	SQLSHA256        string                           `json:"sql_sha256" yaml:"sql_sha256"`
+	ResultStruct     string                           `json:"result_struct" yaml:"result_struct"`
+	Constants        []QueryCodegenPlanConstant       `json:"constants,omitempty" yaml:"constants,omitempty"`
+	Params           []QueryCodegenParam              `json:"params,omitempty" yaml:"params,omitempty"`
+	StarExpansion    *QueryCodegenPlanStarExpansion   `json:"star_expansion,omitempty" yaml:"star_expansion,omitempty"`
+	Relations        []QueryCodegenPlanRelation       `json:"relations,omitempty" yaml:"relations,omitempty"`
+	VetSuppressions  []QueryCodegenPlanVetSuppression `json:"vet_suppressions,omitempty" yaml:"vet_suppressions,omitempty"`
+	Warnings         []QueryCodegenPlanWarning        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	Fields           []QueryCodegenPlanField          `json:"fields,omitempty" yaml:"fields,omitempty"`
 	// Variants is the per-shape plan-contract entry produced by
 	// optparam.BuildPlanVariants. It is populated only for queries
 	// that use one or more optional markers. The top-level SQL /
-	// SQLSHA256 fields stay populated with the all-on variant so
-	// existing consumers continue to work.
+	// SQLSHA256 fields retain the most-present representative (alphabetical
+	// label breaks ties), so existing single-SQL consumers continue to work.
 	Variants []QueryCodegenPlanQueryVariant `json:"variants,omitempty" yaml:"variants,omitempty"`
 }
 
@@ -270,18 +278,20 @@ type QueryCodegenPlanConstant struct {
 }
 
 type QueryCodegenPlanWrite struct {
-	Name                    string                             `json:"name" yaml:"name"`
-	Catalog                 string                             `json:"catalog" yaml:"catalog"`
-	Table                   string                             `json:"table" yaml:"table"`
-	Operation               string                             `json:"operation" yaml:"operation"`
-	InputStruct             string                             `json:"input_struct" yaml:"input_struct"`
-	Keys                    []string                           `json:"keys,omitempty" yaml:"keys,omitempty"`
-	InsertColumns           []string                           `json:"insert_columns,omitempty" yaml:"insert_columns,omitempty"`
-	UpdateColumns           []string                           `json:"update_columns,omitempty" yaml:"update_columns,omitempty"`
-	Methods                 []string                           `json:"methods,omitempty" yaml:"methods,omitempty"`
-	ColumnCapabilities      []QueryCodegenPlanColumnCapability `json:"column_capabilities,omitempty" yaml:"column_capabilities,omitempty"`
-	ServerSideUpdateEffects []QueryCodegenPlanServerSideEffect `json:"server_side_update_effects,omitempty" yaml:"server_side_update_effects,omitempty"`
-	VetSuppressions         []QueryCodegenPlanVetSuppression   `json:"vet_suppressions,omitempty" yaml:"vet_suppressions,omitempty"`
+	MutationCounts          map[string]spanalyzer.MutationCountReport `json:"mutation_counts,omitempty" yaml:"mutation_counts,omitempty"`
+	MutationCountError      string                                    `json:"mutation_count_error,omitempty" yaml:"mutation_count_error,omitempty"`
+	Name                    string                                    `json:"name" yaml:"name"`
+	Catalog                 string                                    `json:"catalog" yaml:"catalog"`
+	Table                   string                                    `json:"table" yaml:"table"`
+	Operation               string                                    `json:"operation" yaml:"operation"`
+	InputStruct             string                                    `json:"input_struct" yaml:"input_struct"`
+	Keys                    []string                                  `json:"keys,omitempty" yaml:"keys,omitempty"`
+	InsertColumns           []string                                  `json:"insert_columns,omitempty" yaml:"insert_columns,omitempty"`
+	UpdateColumns           []string                                  `json:"update_columns,omitempty" yaml:"update_columns,omitempty"`
+	Methods                 []string                                  `json:"methods,omitempty" yaml:"methods,omitempty"`
+	ColumnCapabilities      []QueryCodegenPlanColumnCapability        `json:"column_capabilities,omitempty" yaml:"column_capabilities,omitempty"`
+	ServerSideUpdateEffects []QueryCodegenPlanServerSideEffect        `json:"server_side_update_effects,omitempty" yaml:"server_side_update_effects,omitempty"`
+	VetSuppressions         []QueryCodegenPlanVetSuppression          `json:"vet_suppressions,omitempty" yaml:"vet_suppressions,omitempty"`
 }
 
 type QueryCodegenPlanColumnCapability struct {
@@ -874,21 +884,28 @@ func BuildQueryCodegenPlan(config QueryCodegenConfig, baseDir string) (*QueryCod
 			Fields:          planFields(fields),
 		})
 	}
+	mutationCatalogs := map[string]*spanalyzer.MutationCountAnalyzer{}
+	mutationCatalogErrors := map[string]string{}
 	for _, spec := range writeSpecs {
-		plan.Writes = append(plan.Writes, QueryCodegenPlanWrite{
-			Name:                    spec.Name,
-			Catalog:                 spec.Catalog,
-			Table:                   spec.Table,
-			Operation:               spec.Operation,
-			InputStruct:             spec.InputStruct,
-			Keys:                    columnNamesFromColumns(spec.Keys),
-			InsertColumns:           columnNamesFromColumns(spec.InsertColumns),
-			UpdateColumns:           columnNamesFromColumns(spec.UpdateColumns),
-			Methods:                 spec.Methods,
-			ColumnCapabilities:      planColumnCapabilities(spec.AllColumns),
-			ServerSideUpdateEffects: planServerSideUpdateEffects(spec),
-			VetSuppressions:         spec.VetSuppressions,
-		})
+		model, loaded := mutationCatalogs[spec.Catalog]
+		if !loaded {
+			var err error
+			model, err = mutationCountCatalog(schemas[spec.Catalog], baseDir)
+			if err != nil {
+				mutationCatalogErrors[spec.Catalog] = err.Error()
+			}
+			mutationCatalogs[spec.Catalog] = model
+		}
+		countError := mutationCatalogErrors[spec.Catalog]
+		var counts map[string]spanalyzer.MutationCountReport
+		if model != nil {
+			var err error
+			counts, err = writeMutationCounts(model, spec)
+			if err != nil {
+				countError = err.Error()
+			}
+		}
+		plan.Writes = append(plan.Writes, newMutationCountPlanWrite(spec, counts, countError))
 	}
 	for name, fields := range structs {
 		plan.Structs = append(plan.Structs, QueryCodegenPlanStruct{Name: name, Fields: planFields(fields)})
@@ -1303,6 +1320,9 @@ func validateQueryCodegenParams(query QueryCodegenQuery) error {
 		if param.Name == "" {
 			return fmt.Errorf("query %s: param name is required", query.Name)
 		}
+		if strings.EqualFold(strings.TrimSpace(param.Optional), "sql_choice") && queryKind(query) != "sql" {
+			return fmt.Errorf("query %s param %s: sql_choice requires kind: sql", query.Name, param.Name)
+		}
 		scope := strings.ToLower(strings.TrimSpace(param.Scope))
 		switch scope {
 		case "", "inner", "outer":
@@ -1344,26 +1364,26 @@ func validateQueryCodegenOptionalParam(queryName string, param QueryCodegenParam
 	switch mode {
 	case "", "required":
 		if len(param.Choices) > 0 {
-			return fmt.Errorf("query %s param %s: choices is only valid for optional: orderby_choice", queryName, param.Name)
+			return fmt.Errorf("query %s param %s: choices is only valid for optional: orderby_choice or sql_choice", queryName, param.Name)
 		}
 		if param.Default != "" {
-			return fmt.Errorf("query %s param %s: default is only valid for optional: orderby_choice", queryName, param.Name)
+			return fmt.Errorf("query %s param %s: default is only valid for optional: orderby_choice or sql_choice", queryName, param.Name)
 		}
 		return nil
 	case "null_is_null", "omit_when_null", "omit_when_empty":
 		if len(param.Choices) > 0 {
-			return fmt.Errorf("query %s param %s: choices is only valid for optional: orderby_choice", queryName, param.Name)
+			return fmt.Errorf("query %s param %s: choices is only valid for optional: orderby_choice or sql_choice", queryName, param.Name)
 		}
 		if param.Default != "" {
-			return fmt.Errorf("query %s param %s: default is only valid for optional: orderby_choice", queryName, param.Name)
+			return fmt.Errorf("query %s param %s: default is only valid for optional: orderby_choice or sql_choice", queryName, param.Name)
 		}
 		return nil
-	case "orderby_choice":
+	case "orderby_choice", "sql_choice":
 		if len(param.Choices) == 0 {
-			return fmt.Errorf("query %s param %s: optional: orderby_choice requires choices", queryName, param.Name)
+			return fmt.Errorf("query %s param %s: optional: %s requires choices", queryName, param.Name, mode)
 		}
 		if param.Default == "" {
-			return fmt.Errorf("query %s param %s: optional: orderby_choice requires default", queryName, param.Name)
+			return fmt.Errorf("query %s param %s: optional: %s requires default", queryName, param.Name, mode)
 		}
 		for key := range param.Choices {
 			if !optionalChoiceKeyPattern.MatchString(key) {
@@ -1378,7 +1398,7 @@ func validateQueryCodegenOptionalParam(queryName string, param QueryCodegenParam
 		}
 		return nil
 	default:
-		return fmt.Errorf("query %s param %s: unsupported optional %q; use required, null_is_null, omit_when_null, omit_when_empty, or orderby_choice", queryName, param.Name, param.Optional)
+		return fmt.Errorf("query %s param %s: unsupported optional %q; use required, null_is_null, omit_when_null, omit_when_empty, orderby_choice, or sql_choice", queryName, param.Name, param.Optional)
 	}
 }
 
@@ -1668,7 +1688,7 @@ func queryOptionalMode(optionalModes map[string]string, paramName string) string
 func queryHasOptionalMarkers(query QueryCodegenQuery) bool {
 	for _, p := range query.Params {
 		switch strings.ToLower(strings.TrimSpace(p.Optional)) {
-		case "null_is_null", "omit_when_null", "omit_when_empty", "orderby_choice":
+		case "null_is_null", "omit_when_null", "omit_when_empty", "orderby_choice", "sql_choice":
 			return true
 		}
 	}

@@ -3,6 +3,7 @@ package astconv
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/apstndb/spanalyzer/survey/infoschem"
@@ -30,7 +31,7 @@ func (s *Schema) toIndexesDDL() ([]ast.DDL, error) {
 		if idx.SpannerIsManaged {
 			continue
 		}
-		if idx.IndexType == "VECTOR_INDEX" {
+		if isVectorIndexType(idx.IndexType) {
 			continue
 		}
 		if idx.IndexType != "INDEX" && idx.IndexType != "SEARCH" && idx.IndexType != "SEARCH_INDEX" {
@@ -59,6 +60,29 @@ func (s *Schema) toIndexesDDL() ([]ast.DDL, error) {
 
 		switch idx.IndexType {
 		case "INDEX":
+			// Emulator 1.5.59 exposes generated hidden expression columns but
+			// omits their INDEX_COLUMNS rows and EXPRESSION metadata. Without
+			// this guard reconstruction can emit an empty or truncated index.
+			// See the Emulator boundary in UNSUPPORTED_DDL.md.
+			for _, column := range s.Columns {
+				if column.TableSchema != idx.TableSchema || column.TableName != idx.TableName || !column.IsHidden || column.GenerationExpression == nil {
+					continue
+				}
+				position, matches := strings.CutPrefix(column.ColumnName, "_ExpressionIndex_"+idx.IndexName+"_")
+				if !matches {
+					continue
+				}
+				if _, err := strconv.ParseUint(position, 10, 32); err != nil {
+					continue
+				}
+				found := false
+				for _, keyColumn := range cols {
+					found = found || keyColumn.ColumnName == column.ColumnName
+				}
+				if !found {
+					return nil, fmt.Errorf("unsupported expression index %q on table %q: generated hidden column %q has no index-column metadata", idx.IndexName, tableDisplayName(idx.TableSchema, idx.TableName), column.ColumnName)
+				}
+			}
 			ddl, err := buildCreateIndex(idx, cols, opts)
 			if err != nil {
 				return nil, err
@@ -93,7 +117,7 @@ func buildCreateIndex(idx *infoschem.Index, cols []*infoschem.IndexColumn, opts 
 	for _, c := range cols {
 		if c.Expression != nil {
 			return nil, fmt.Errorf(
-				"unsupported expression index %q on table %q: index key %q has expression %q that the current memefish AST cannot represent",
+				"unsupported expression index %q on table %q: index key %q has expression %q that the survey converter cannot reconstruct",
 				idx.IndexName,
 				tableDisplayName(idx.TableSchema, idx.TableName),
 				c.ColumnName,
