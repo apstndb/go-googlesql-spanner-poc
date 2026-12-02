@@ -15,7 +15,7 @@
   "runs_with_identical_results": [
     {
       "engine": "managed GoogleSQL",
-      "method": "read-only gcloud execute-sql on spanalyzer-verification"
+      "method": "read-only gcloud execute-sql on existing verification database"
     },
     {
       "backend": "emulator",

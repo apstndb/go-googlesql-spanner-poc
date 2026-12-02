@@ -63,4 +63,6 @@ image=$(jq -r .image "$batch/omni-r6.json")
 mise x -- python3 "$batch/probe.py" "$image" > result.json
 ```
 
+This replay driver covers only the 74-step 2026.12.1 candidate batch on Omni. The three five-engine read-only positive-control batches under `evidence/googlesql-feature-on-20261202/` retain their SQL, any bindings, observations, dates, and container image IDs, but have no retained standalone runner and do not record an exact managed Spanner backend revision.
+
 The [cases](evidence/googlesql-20261202/cases.json) include their SQL, IDs and prerequisites. The [driver](evidence/googlesql-20261202/probe.py) reuses the retained local Go producer. The [r6 receipt](evidence/googlesql-20261202/omni-r6.json) records row values, diagnostics, condition owners, fixture hash and platform manifest.

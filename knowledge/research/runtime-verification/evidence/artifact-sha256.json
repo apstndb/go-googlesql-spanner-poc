@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-12-02",
+  "recorded_on": "2026-12-03",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
     "catalog-identity-20260906/probe.go.txt": "adc1c9869760432b65d7af4aef306a41c51967f2091bf7329acadab4b6ec5db3",
@@ -2798,6 +2798,16 @@
     "managed-recheck-20261127/seek-size-managed-matrix.json": "49a0ad303e90e6508f6232d91ca9f848584afab3de2aa84a521793d601c4fa6a",
     "seek-disjoint-intervals-20261201/observations.csv": "ddbcb7a167c7732f53ef343d8643d81bfb641a2efbba1b25eebfe32f06e4310b",
     "fk-enforcement-20261113/summary.json": "81ee1856e891b082a5b6fa405c910f3998a40fb5f07d57923bb6ea7631a000d5",
-    "spanemuboost-alpha-downstream-20261007/summary.json": "1a1e6564e8a62da6f7c12421a4c2973ea6aad07ce2cc2833a416550656f0d85f"
+    "spanemuboost-alpha-downstream-20261007/summary.json": "1a1e6564e8a62da6f7c12421a4c2973ea6aad07ce2cc2833a416550656f0d85f",
+    "googlesql-20261202/cases.json": "ea2214b534841fade885af599bbd48e8070cf64a9b67de3d4a24f90a773b2903",
+    "googlesql-20261202/omni-lts-comparison.json": "8e1d43df2f40a91aa0c845d71503aeca3fbe1cf2548027f53b129c575512fa2c",
+    "googlesql-20261202/omni-r6.json": "435d144c17b9049f28bebc94916404ae3ab55428ea0874315adc51f29e966232",
+    "googlesql-20261202/probe.py": "3681fd8662af987ce9e6f3a8b18301f3af87c6b1344475630be11a8ccf9c61cf",
+    "googlesql-feature-on-20261202/additional-cases.json": "eb726f4932598e727426a0dcaefe13a92bcc68b616985f54f12a67f18aa7bafb",
+    "googlesql-feature-on-20261202/additional-results.json": "4d595490b67ef0e879f6d2a30416387d73ddb92517585ad5ae2d82b053731f66",
+    "googlesql-feature-on-20261202/cases.json": "43a598b924fe469f57a8bf8c7e874ea6f9a4866293f481c7b50cfffa424d71e4",
+    "googlesql-feature-on-20261202/grouping-cases.json": "00f67aac5f48fa2ed3e0b5b6b2e8cc973b69d3ec375ae2696feb302d4eaf678d",
+    "googlesql-feature-on-20261202/grouping-results.json": "0102f5fdfa92dbdb65291900b57c193b206c09718e6e48b006cda7166c6a0dca",
+    "googlesql-feature-on-20261202/results.json": "b0b9d00651565947abdf6233beb18d3a55c10d0faae143b114a1511bafe619b8"
   }
 }
