@@ -457,6 +457,10 @@ Usage of spanner-query-gen plan-report:
         drop databases created by this command when closing clients; default retains random databases on attached endpoints
   -format string
         spannerplan tree format: current, traditional, or compact (default "current")
+  -index-compare string
+        compare the optimizer choice, base table and declared secondary indexes for a registered SELECT
+  -index-table string
+        table name or alias to vary for --index-compare on a join
   -measure-mutation-counts
         commit explicit one-row scenarios only in command-created fixture databases and check CommitStats against intervals
   -mutation-facts-file string
@@ -486,6 +490,27 @@ Usage of spanner-query-gen plan-report:
   -wrap-width int
         maximum rendered plan width; 0 disables wrapping
 ```
+
+## Compare index choices
+
+Run `plan-report --config querygen.yaml --index-compare QueryName` to compare the optimizer choice, `_BASE_TABLE`, and each declared regular secondary index for a registered direct `SELECT` query. For a direct join, add `--index-table alias` to select which joined table input to vary:
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config querygen.yaml --index-compare ListOrders --optimizer-version 9
+```
+
+For example, with a query such as:
+
+```sql
+SELECT OrderId, Region, RecordedAt, Status
+FROM Orders
+WHERE Region = @region AND RecordedAt >= @start AND Status = 'ACTIVE'
+```
+
+each variant requests a structural `PLAN` with the same query parameters and surfaces declared key positions alongside scan-owned `seek_key_predicates`, `leading_equality_prefix`, and scan-local `residual_conditions`, while leaving unavailable key metadata or `unknown` conjunct classifications explicit and keeping rejected index hints visible as error rows alongside successful plans.
+
+In JSON and YAML reports, base-table scans can also show report-only `relationship_hint` annotations (`index_back_join_candidate` paired with `source_index_scan` when a correlated primary-key lookup follows a secondary index scan, or `self_join_input` for repeated join inputs). Because `--index-compare` evaluates structural `AnalyzeQuery` `PLAN` shapes rather than data selectivity or execution cost, use `PROFILE` on representative data when you need latency or rows-read measurements (an opt-in `PROFILE` comparison mode remains future work).
 
 ## Compare seekable key sizes
 

@@ -929,6 +929,8 @@ In CEL, `p.seek_key_predicates` splits structurally verified top-level `AND` con
 
 Both `Search Predicate` and `Search Condition` child links populate `has_search_condition` and `search_conditions`. A larger prefix or key width describes structural `PLAN` predicate placement only and does not by itself guarantee fewer rows read or lower latency.
 
+In direct single-`SELECT` JSON and YAML reports, base-table scans can include a report-only `relationship_hint`. When a full primary-key seek on a base table traces its unresolved seek references uniquely back to a secondary-index scan on the same base table, the base scan reports `index_back_join_candidate` paired with `source_index_scan`. When a table appears more than once in the direct SQL join, its base-table scans report `self_join_input`. Both `relationship_hint` and `source_index_scan` are report diagnostics only and are not exposed to CEL contracts.
+
 Full and summary JSON and YAML reports include an optional
 `unresolved_references` list on each scan condition. This lexically sorted,
 deduplicated list records typed backend `Reference` symbols that lack a

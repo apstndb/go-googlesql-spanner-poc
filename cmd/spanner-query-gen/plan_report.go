@@ -38,6 +38,8 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(flagOutput(args, stdout, stderr))
 	configPath := fs.String("config", "spanner-query-gen.yaml", "query code generation config file")
 	seekTarget := fs.String("seek-compare", "", "compare SEEKABLE_KEY_SIZE for one registered query name or target ID")
+	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered SELECT")
+	indexTable := fs.String("index-table", "", "table name or alias to vary for --index-compare on a join")
 	seekSizes := fs.String("seekable-key-sizes", "", "comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)")
 	output := fs.String("output", "markdown", "report output format: markdown, yaml, or json")
 	summary := fs.Bool("summary", false, "emit a lightweight JSON/YAML summary without rendered plans, SQL, or operator graphs")
@@ -71,6 +73,12 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	comparisonTarget := strings.TrimSpace(*seekTarget)
 	if comparisonTarget == "" && *seekSizes != "" {
 		return fmt.Errorf("--seekable-key-sizes requires --seek-compare")
+	}
+	if *indexTable != "" && *indexTarget == "" {
+		return fmt.Errorf("--index-table requires --index-compare")
+	}
+	if *indexTarget != "" && (comparisonTarget != "" || *measureMutationCounts) {
+		return fmt.Errorf("--index-compare is incompatible with --seek-compare and mutation measurement")
 	}
 	var explicitSeekSizes []int
 	if comparisonTarget != "" {
@@ -147,6 +155,11 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	if *indexTarget != "" {
+		if err := prepareIndexComparison(config, plan, baseDir, *indexTarget, *indexTable); err != nil {
+			return err
+		}
+	}
 	var seekComparison *seekComparisonOptions
 	if comparisonTarget != "" {
 		seekComparison, err = prepareSeekComparison(config, plan, comparisonTarget, explicitSeekSizes)
@@ -177,6 +190,7 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	report.IndexComparisonTarget = *indexTarget
 	report.Input.ConfigSHA256 = configDigest
 	report.Input.MutationFactsSHA256 = mutationInputDigests["facts"]
 	report.Input.MutationIndexesSHA256 = mutationInputDigests["indexes"]
@@ -281,6 +295,7 @@ const (
 )
 
 type planReport struct {
+	IndexComparisonTarget  string                         `json:"index_comparison_target,omitempty" yaml:"index_comparison_target,omitempty"`
 	Summary                bool                           `json:"-" yaml:"-"`
 	ReportVersion          string                         `json:"report_version" yaml:"report_version"`
 	Status                 string                         `json:"status" yaml:"status"`
@@ -803,6 +818,7 @@ func buildPlanReportWithAnalyzer(ctx context.Context, config querygen.QueryCodeg
 		normalizedOperators := planReportOperators(queryPlan)
 		operatorEdges := planReportOperatorEdges(queryPlan)
 		accessPaths := planReportAccessPaths(queryPlan, scanTargetsBySource[catalog])
+		annotateScanRelationships(sql, queryPlan, accessPaths)
 		var rendered string
 		if !opts.Summary {
 			rendered, err = renderPlanReportTree(queryPlan, accessPaths, opts)
@@ -1620,9 +1636,12 @@ func writePlanReportMarkdown(w io.Writer, report planReport) error {
 		b.WriteByte('\n')
 	}
 	writeSeekComparisonMarkdown(&b, report.Queries)
+	if report.IndexComparisonTarget != "" {
+		writeIndexComparisonMarkdown(&b, report.Queries)
+	}
 	for _, query := range report.Queries {
 		title := query.Name
-		if query.SeekComparison != nil {
+		if query.SeekComparison != nil || (report.IndexComparisonTarget != "" && query.Variant != nil) {
 			title += " (" + query.Variant.Label + ")"
 		}
 		fmt.Fprintf(&b, "## %s\n\n", title)

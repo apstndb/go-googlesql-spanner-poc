@@ -116,6 +116,13 @@
             "null"
           ]
         },
+        "relationship_hint": {
+          "description": "Inferred relationship from PLAN and SQL.",
+          "enum": [
+            "self_join_input",
+            "index_back_join_candidate"
+          ]
+        },
         "residual_columns": {
           "description": "Sorted, duplicate-free set of proven column references, not declared key order. Use membership tests against key_columns for key prefixes; empty does not prove no columns when bindings are unavailable.",
           "items": {
@@ -471,6 +478,11 @@
         "seekable_key_size": {
           "description": "Raw range-key metadata; empty when unavailable, and zero does not mean no seek.",
           "type": "string"
+        },
+        "source_index_scan": {
+          "description": "Candidate source index scan node.",
+          "minimum": 0,
+          "type": "integer"
         },
         "stored_columns": {
           "description": "Catalog stored columns; empty when schema facts are unavailable.",
@@ -3646,6 +3658,11 @@
         "TRADITIONAL",
         "COMPACT"
       ]
+    },
+    "index_comparison_target": {
+      "description": "Query selected for index comparison.",
+      "minLength": 1,
+      "type": "string"
     },
     "input": {
       "$ref": "#/$defs/input"

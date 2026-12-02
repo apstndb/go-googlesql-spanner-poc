@@ -46,33 +46,9 @@ func parseSeekableKeySizes(raw string) ([]int, error) {
 // prepareSeekComparison expands one concrete registered shape. The ordinary
 // collector acquires all its plans in the same catalog with identical bindings.
 func prepareSeekComparison(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, target string, sizes []int) (*seekComparisonOptions, error) {
-	var selected *querygen.QueryCodegenPlanQuery
-	var sourceTargetID string
-	for _, query := range querygen.ExpandPlanReportQueries(plan.Queries) {
-		if query.ReportScope != "" && query.ReportScope != "query" {
-			continue
-		}
-		id := planReportVariantTargetID(query.Name, "query", query.ReportVariant, query.ReportVariantCanonical)
-		canonical := query.ReportVariant == nil || query.ReportVariantCanonical
-		if target != id && (target != query.Name || !canonical) {
-			continue
-		}
-		if selected != nil {
-			return nil, fmt.Errorf("seek comparison target %q is ambiguous", target)
-		}
-		selected, sourceTargetID = &query, id
-	}
-	if selected == nil {
-		return nil, fmt.Errorf("seek comparison target %q was not found", target)
-	}
-	if selected.PlanningError != "" {
-		return nil, fmt.Errorf("seek comparison target %q: %s", target, selected.PlanningError)
-	}
-	configQuery := queryCodegenQueriesByName(config.Queries)[selected.Name]
-	schema := queryCodegenSchemasByName(config.Schemas)[selected.Catalog]
-	if schema.Dialect != "spanner" || !planReportFederatedQueryIsZero(configQuery.Federated) ||
-		selected.Result == "row_count" || selected.Result == "row_set" {
-		return nil, fmt.Errorf("seek comparison target %q must be a direct Spanner GoogleSQL SELECT", target)
+	selected, sourceTargetID, err := selectComparisonQuery(config, plan, target)
+	if err != nil {
+		return nil, err
 	}
 	sql, err := parseSeekComparisonSQL(selected.SQL)
 	if err != nil {
@@ -279,4 +255,36 @@ func seekComparisonCell(values []string) string {
 		return "-"
 	}
 	return strings.NewReplacer("|", "\\|", "\n", " ", "\r", " ").Replace(strings.Join(values, ", "))
+}
+
+func selectComparisonQuery(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, target string) (*querygen.QueryCodegenPlanQuery, string, error) {
+	var selected *querygen.QueryCodegenPlanQuery
+	var sourceTargetID string
+	for _, query := range querygen.ExpandPlanReportQueries(plan.Queries) {
+		if query.ReportScope != "" && query.ReportScope != "query" {
+			continue
+		}
+		id := planReportVariantTargetID(query.Name, "query", query.ReportVariant, query.ReportVariantCanonical)
+		canonical := query.ReportVariant == nil || query.ReportVariantCanonical
+		if target != id && (target != query.Name || !canonical) {
+			continue
+		}
+		if selected != nil {
+			return nil, "", fmt.Errorf("comparison target %q is ambiguous", target)
+		}
+		selected, sourceTargetID = &query, id
+	}
+	if selected == nil {
+		return nil, "", fmt.Errorf("comparison target %q was not found", target)
+	}
+	if selected.PlanningError != "" {
+		return nil, "", fmt.Errorf("comparison target %q: %s", target, selected.PlanningError)
+	}
+	configQuery := queryCodegenQueriesByName(config.Queries)[selected.Name]
+	schema := queryCodegenSchemasByName(config.Schemas)[selected.Catalog]
+	if schema.Dialect != "spanner" || !planReportFederatedQueryIsZero(configQuery.Federated) ||
+		selected.Result == "row_count" || selected.Result == "row_set" {
+		return nil, "", fmt.Errorf("comparison target %q must be a direct Spanner GoogleSQL SELECT", target)
+	}
+	return selected, sourceTargetID, nil
 }
