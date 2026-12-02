@@ -380,6 +380,9 @@ func TestSeekKeyPredicatesSharedAndOpaqueNodesNeverInflatePrefix(t *testing.T) {
 			k := p.ref("$k")
 			return p.fn("($k = ABS($k))", k, p.fn("ABS($k)", k))
 		},
+		"compact function operand": func(p *seekPlan) int32 {
+			return p.fn("($k = ABS($j))", p.ref("$k"), p.fn("ABS($j)"))
+		},
 		"compact conjunction": func(p *seekPlan) int32 {
 			return p.fn("(($k = @a) AND ($j = @b))")
 		},
