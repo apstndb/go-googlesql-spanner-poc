@@ -55,7 +55,7 @@ func planAccessPathJSONSchema() map[string]interface{} {
 		"condition_index": nonNegativeIntegerSchema("Seek condition root index."),
 		"index":           map[string]interface{}{"type": "integer", "minimum": -1},
 		"expression":      planAccessPathEvidenceStringSchema("Backend predicate expression."),
-		"kind":            stringSchema("Classification of this seek conjunct."),
+		"kind":            enumSchema([]interface{}{"equality", "range", "in_list", "prefix", "null_point", "not_null", "guard", "unknown"}, "Classification of this seek conjunct."),
 		"operator":        planAccessPathEvidenceStringSchema("Recognized predicate operator."),
 		"column":          planAccessPathEvidenceStringSchema("Scan-bound column when identifiable."),
 		"key_position":    map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0},

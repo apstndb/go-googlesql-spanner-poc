@@ -453,8 +453,16 @@
               },
               "kind": {
                 "description": "Classification of this seek conjunct.",
-                "minLength": 1,
-                "type": "string"
+                "enum": [
+                  "equality",
+                  "range",
+                  "in_list",
+                  "prefix",
+                  "null_point",
+                  "not_null",
+                  "guard",
+                  "unknown"
+                ]
               },
               "operator": {
                 "description": "Recognized predicate operator.",

@@ -199,6 +199,7 @@ func TestSeekKeyPredicatesNullTests(t *testing.T) {
 		prefix, position                        int64
 	}{
 		{"ISNULL($k)", "$k", "null_point", "IS NULL", "K", 0, 0},
+		{"($k IS NULL)", "$k", "null_point", "IS NULL", "K", 0, 0},
 		{"ISNOTNULL($k)", "$k", "not_null", "IS NOT NULL", "K", 0, 0},
 		{"ISNOTNULL($outer)", "$outer", "unknown", "", "", -1, -1},
 	} {
@@ -431,4 +432,18 @@ func TestSeekKeyPredicatesUnwrappedConjunction(t *testing.T) {
 	a, b := p.cmp("$qty", "=", "@q"), p.cmp("$id", ">", "@lo")
 	root := p.fn(p.desc(a)+" AND "+p.desc(b), a, b)
 	assertSeek(t, seekPath(t, p.plan(root), []string{"Qty", "Id"}), 1, seekSummary{"equality", "=", "Qty", 0}, seekSummary{"range", ">", "Id", 1})
+}
+
+func TestSeekKeyPredicatesUnwrappedConjunctionBoundaries(t *testing.T) {
+	p := newSeekPlan(t, "Idx", map[string]string{"k": "K", "s": "S"})
+	a, b := p.cmp("$k", "=", "@k"), p.cmp("$s", "=", "@s")
+	root := p.fn(p.desc(a)+" AND ($s = @other)", a, b)
+	assertSeek(t, seekPath(t, p.plan(root), []string{"K", "S"}), -1, seekSummary{"unknown", "", "", -1})
+
+	p = newSeekPlan(t, "Idx", map[string]string{"k": "K", "s": "S"})
+	a = p.cmp("$k", "=", "@k")
+	b, c := p.cmp("$s", "=", "@x"), p.cmp("$s", "=", "@y")
+	disjunction := p.fn("("+p.desc(b)+" OR "+p.desc(c)+")", b, c)
+	root = p.fn(p.desc(a)+" AND "+p.desc(disjunction), a, disjunction)
+	assertSeek(t, seekPath(t, p.plan(root), []string{"K", "S"}), -1, seekSummary{"equality", "=", "K", 0}, seekSummary{"unknown", "", "", -1})
 }
