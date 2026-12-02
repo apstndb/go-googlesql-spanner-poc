@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go v0.123.0
 	cloud.google.com/go/spanner v1.96.2
 	github.com/apstndb/spanalyzer v0.2.2-0.20261112111131-7c70c0d08054
-	github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261202155714-5c9c62b8ce3c
+	github.com/apstndb/spanalyzer/plancontract v0.1.1-0.20261202163148-6438d3060665
 	github.com/apstndb/spanemuboost v0.4.12
 	github.com/apstndb/spannerplan v0.3.3
 	github.com/cloudspannerecosystem/memefish v0.9.0
