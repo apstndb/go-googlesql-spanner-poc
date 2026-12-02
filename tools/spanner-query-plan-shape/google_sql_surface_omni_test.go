@@ -311,8 +311,8 @@ func TestIntegrationGoogleSQLSurfaceVersionMatrixOnOmni(t *testing.T) {
 			t.Errorf("MATCH_RECOGNIZE v%d error = %v, want stable syntax error", version, err)
 		}
 		secureContextError := "Unsupported built-in function: SECURE_CONTEXT"
-		if selectedOmniR5() {
-			// r5 recognizes the function and validates its secure parameter.
+		if selectedOmniR52OrR6() {
+			// Both images recognize the function and validate its secure parameter.
 			secureContextError = "Missing secure parameter: key"
 		}
 		if _, err := analyze(t, secureContext, version); err == nil || !strings.Contains(err.Error(), secureContextError) {

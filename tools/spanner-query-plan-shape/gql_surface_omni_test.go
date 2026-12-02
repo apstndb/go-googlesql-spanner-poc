@@ -221,7 +221,7 @@ func TestIntegrationGQLCompositionalSurfaceOnOmni(t *testing.T) {
 			wantExistsAggregates = 3
 		} else if version == 5 {
 			wantExistsAggregates = 1
-		} else if selectedOmniR5() {
+		} else if selectedOmniR52OrR6() {
 			wantExistsAggregates = 3
 		}
 		if got := countPlanNodes(existsMatchPlan, "Aggregate", ""); got != wantExistsAggregates {
