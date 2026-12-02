@@ -241,6 +241,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/googlesql-release-20261202",
+      "path": "knowledge/research/runtime-verification/googlesql-release-20261202.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/googlesql-release-deltas-20261125",
       "path": "knowledge/research/runtime-verification/googlesql-release-deltas-20261125.md",
       "parent_entry_id": "research/runtime-verification/index",
