@@ -178,9 +178,10 @@ func TestInspectionPreservesGlobalValidationErrors(t *testing.T) {
 		}
 	}
 	config.Queries = config.Queries[:1]
+	config.Queries[0].SQL = "SELECT 1" // A decoder warning must not hide the unrelated catalog error.
 	config.Schemas = append(config.Schemas, querygen.QueryCodegenSchema{Name: "unrelated", Dialect: "spanner", DDL: "missing.sql"})
 	inspection = buildInspectionPlan(config, dir)
-	if inspection.cause == nil || len(inspection.Errors) != 1 || inspection.Errors[0].Scope != "plan" || len(inspection.Plan.Queries[0].Fields) != 1 {
+	if inspection.cause == nil || len(inspection.Errors) != 1 || !strings.Contains(inspection.Errors[0].Message, "missing.sql") || inspection.Errors[0].Scope != "plan" || len(inspection.Plan.Queries[0].Fields) != 1 {
 		t.Fatalf("catalog failure hid valid result or disappeared: %+v", inspection)
 	}
 }
@@ -214,5 +215,66 @@ func TestInspectionDoesNotHideOutputFailures(t *testing.T) {
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("%s error = %v, want output failure", command, err)
 		}
+	}
+}
+
+func TestInspectionReportsIndependentDTOConflicts(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "schema.sql"), "CREATE TABLE T (Id INT64 NOT NULL) PRIMARY KEY (Id)")
+	config := filepath.Join(dir, "querygen.yaml")
+	writeTestFile(t, config, `version: v1alpha
+go: {package: db}
+catalogs:
+- {name: app, kind: spanner, ddl: schema.sql}
+queries:
+- {name: First, catalog: app, kind: sql, sql: SELECT Id FROM T, result: {struct: Shared}}
+- {name: Second, catalog: app, kind: sql, sql: SELECT CAST(Id AS STRING) AS Id FROM T, result: {struct: Shared}}
+- {name: Unnamed, catalog: app, kind: sql, sql: SELECT 1, result: {struct: UnnamedRow}}
+- {name: Third, catalog: app, kind: sql, sql: SELECT Id FROM T, result: {struct: Other}}
+- {name: Fourth, catalog: app, kind: sql, sql: SELECT CAST(Id AS STRING) AS Id FROM T, result: {struct: Other}}
+`)
+	for _, cmd := range []string{"vet", "explain-plan"} {
+		t.Run(cmd, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			if err := run([]string{cmd, "--config", config, "--output", "json"}, &out, &stderr); err == nil {
+				t.Fatal("conflicting DTOs must fail inspection")
+			}
+			var diagnostics []vetDiagnostic
+			if cmd == "explain-plan" {
+				var report explainPlan
+				if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+					t.Fatal(err)
+				}
+				if report.Status != "partial" || len(report.Queries) != 5 {
+					t.Fatalf("partial plan lost queries: %s", &out)
+				}
+				diagnostics = report.PlanningErrors
+			} else {
+				var report vetReport
+				if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+					t.Fatal(err)
+				}
+				unnamed := 0
+				for _, d := range report.Diagnostics {
+					if d.Rule == "unnamed-spanner-result-field" && d.Name == "Unnamed" {
+						unnamed++
+						continue
+					}
+					diagnostics = append(diagnostics, d)
+				}
+				if unnamed != 1 {
+					t.Fatalf("want one decoder diagnostic: %s", &out)
+				}
+			}
+			if len(diagnostics) != 2 {
+				t.Fatalf("want two independent planning errors: %+v", diagnostics)
+			}
+			for i, name := range []string{"Second", "Fourth"} {
+				d := diagnostics[i]
+				if d.Scope != "plan" || d.Rule != "planning-error" || !strings.Contains(d.Message, "query "+name+" result_struct") {
+					t.Fatalf("diagnostic %d: %+v", i, d)
+				}
+			}
+		})
 	}
 }

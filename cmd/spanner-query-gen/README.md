@@ -145,7 +145,10 @@ output has top-level `status: ok | partial` and query `status: ok | error`; an
 error query includes `error` and no result fields. For a failed target, only
 its input identity and error are reliable. A partial plan can omit unavailable
 package, catalog, struct or write metadata; independent plan-wide failures are
-also recorded instead of being silently ignored. The command writes the report
+also recorded. When individually valid targets conflict on a shared DTO or
+generated Go symbol, `explain-plan` lists independent conflicts in
+`planning_errors` and `vet` lists them in `diagnostics`. Decoder errors stay
+with the affected query. The command writes the report
 before returning nonzero for any planning error. Config parse errors remain
 fatal. `generate` and `check` continue to require a fully valid generation plan.
 
