@@ -393,6 +393,8 @@ Subcommands:
   check          verify the configured generated file is up to date
   explain-plan   print the resolved generation plan
   plan-report    analyze configured Spanner queries on Omni and print query plans
+  profile-compare
+                 compare two captured Spanner PROFILE results offline
   vet            validate the resolved generation plan
   config-schema  print the v1alpha config JSON Schema
   plan-report-schema
@@ -753,6 +755,32 @@ SELECT 1 AS value
 +----+------------------------+
 ```
 ````
+
+## Compare captured PROFILE results
+
+Current `profile-compare --help` output:
+
+```text
+Usage of spanner-query-gen profile-compare:
+  -baseline string
+        baseline PROFILE capture JSON
+  -candidate string
+        candidate PROFILE capture JSON
+```
+
+Run `spanner-query-gen profile-compare --baseline base.json --candidate index.json` to compare two completed Spanner GoogleSQL reads offline. Give both runs the same caller-assigned `case_id`. Record each run's actual SQL, including any index hint, its typed named bindings, and its complete REST [ResultSet](https://cloud.google.com/spanner/docs/reference/rest/v1/ResultSet). Supply all rows after consuming the result stream. For example, wrap an exported ResultSet for a query with one INT64 binding:
+
+```sh
+jq --rawfile sql executed.sql '{
+  version: "v1alpha1", case_id: "lookup", mode: "PROFILE", complete: true,
+  sql: ($sql | rtrimstr("\n")), bindings: {id: {type: {code: "INT64"}, value: "17"}},
+  result_set: .
+}' result-set.json > base.json
+```
+
+Use the exact SQL text when the capture includes `queryStats.query_text`. Supply `bindings: {}` for a parameter-free query. The command checks wire types, positional result columns and row multiplicity. Reordering rows changes `ordered_equal` and still permits a multiset comparison. Different `case_id` values, bindings, row types, or row multisets fail eligibility, exit with an error, and emit no metrics. Different wire spellings of otherwise equivalent values can fail this strict check.
+
+JSON output shows each SQL digest, query-level rows scanned, CPU and elapsed time, and each scan's own rows and seek count. Missing statistics appear as `null`. The report omits binding and row values. Each run retains its own scan indices. An optional lowercase `fixture_sha256` on both captures compares caller-supplied fixture identities. A missing digest on either capture yields `unattested`. Different digests yield `different` and the report still includes metrics. Matching rows alone do not establish an identical database snapshot or explain a timing difference.
 
 ## Closed SQL choices
 

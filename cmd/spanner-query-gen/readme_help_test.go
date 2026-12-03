@@ -25,6 +25,7 @@ func TestREADMEHelpOutputsAreCurrent(t *testing.T) {
 		{"Current `config-schema --help` output:", []string{"config-schema", "--help"}},
 		{"Current `plan-report-schema --help` output:", []string{"plan-report-schema", "--help"}},
 		{"Current `plan-contract-schema --help` output:", []string{"plan-contract-schema", "--help"}},
+		{"Current `profile-compare --help` output:", []string{"profile-compare", "--help"}},
 		{"Current `plan-report --help` output:", []string{"plan-report", "--help"}},
 	}
 	for _, c := range cases {

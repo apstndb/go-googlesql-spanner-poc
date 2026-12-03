@@ -21,7 +21,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand is required: generate, check, explain-plan, plan-report, vet, config-schema, plan-report-schema, or plan-contract-schema")
+		return fmt.Errorf("subcommand is required: generate, check, explain-plan, plan-report, profile-compare, vet, config-schema, plan-report-schema, or plan-contract-schema")
 	}
 	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		return writeRootHelp(stdout)
@@ -38,6 +38,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if args[0] == "plan-report" {
 		return runPlanReport(args[1:], stdout, stderr)
 	}
+	if args[0] == "profile-compare" {
+		return runProfileCompare(args[1:], stdout, stderr)
+	}
 	if args[0] == "vet" {
 		return runVet(args[1:], stdout, stderr)
 	}
@@ -50,7 +53,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if args[0] == "plan-contract-schema" {
 		return runPlanContractSchema(args[1:], stdout, stderr)
 	}
-	return fmt.Errorf("unsupported subcommand %q; use generate, check, explain-plan, plan-report, vet, config-schema, plan-report-schema, or plan-contract-schema", args[0])
+	return fmt.Errorf("unsupported subcommand %q; use generate, check, explain-plan, plan-report, profile-compare, vet, config-schema, plan-report-schema, or plan-contract-schema", args[0])
 }
 
 func writeRootHelp(stdout io.Writer) error {
@@ -62,6 +65,8 @@ Subcommands:
   check          verify the configured generated file is up to date
   explain-plan   print the resolved generation plan
   plan-report    analyze configured Spanner queries on Omni and print query plans
+  profile-compare
+                 compare two captured Spanner PROFILE results offline
   vet            validate the resolved generation plan
   config-schema  print the v1alpha config JSON Schema
   plan-report-schema
