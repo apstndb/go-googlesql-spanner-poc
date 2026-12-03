@@ -24,11 +24,22 @@ const (
 	SeekKeyPredicateNullPoint = "null_point"
 	// SeekKeyPredicateNotNull is `$col IS NOT NULL`.
 	SeekKeyPredicateNotNull = "not_null"
+	// SeekKeyPredicateExclusion is `$col != operand` (either side): the scan
+	// skips one key value. It is classified whether or not an adjacent range
+	// bounds the same column, and it is not an equality.
+	SeekKeyPredicateExclusion = "exclusion"
 	// SeekKeyPredicateGuard is a conjunct without any Reference, such as a
 	// parameter null check or a boolean parameter.
 	SeekKeyPredicateGuard = "guard"
+	// SeekKeyPredicateOuterGuard is a conjunct that references no column of
+	// this scan, where every Reference has exactly one producer in the plan
+	// and that producer feeds this scan from the input side of an enclosing
+	// apply (a Map child) or of the operator owning a scalar subquery. Like a
+	// guard, it does not constrain this scan's keys.
+	SeekKeyPredicateOuterGuard = "outer_guard"
 	// SeekKeyPredicateUnknown is any other conjunct, including one whose
-	// references cannot be proven to be this scan's columns or outer values.
+	// references cannot be proven to be this scan's columns or values
+	// produced upstream of it, such as a lost binding or an ambiguous producer.
 	SeekKeyPredicateUnknown = "unknown"
 )
 
@@ -53,12 +64,12 @@ type SeekKeyPredicate struct {
 // seekKeyPredicates splits and classifies the Seek Condition roots of one
 // access path. The result is ordered by key position, with predicates that
 // have no key position last, then by condition and conjunct index.
-func seekKeyPredicates(conditions []ScanCondition, nodes map[int32]*spannerpb.PlanNode, bindings map[string]string, keyColumns []string) []SeekKeyPredicate {
+func seekKeyPredicates(conditions []ScanCondition, nodes map[int32]*spannerpb.PlanNode, bindings map[string]string, keyColumns []string, upstream func(variable string) bool) []SeekKeyPredicate {
 	out := []SeekKeyPredicate{}
 	for _, condition := range conditions {
 		seen := map[int32]bool{}
 		for _, conjunct := range seekConjuncts(nodes[condition.Index], nodes, seen) {
-			predicate := classifySeekConjunct(conjunct, nodes, bindings)
+			predicate := classifySeekConjunct(conjunct, nodes, bindings, upstream)
 			predicate.ConditionIndex = condition.Index
 			if predicate.Column != "" {
 				predicate.KeyPosition = declaredKeyPosition(keyColumns, predicate.Column)
@@ -85,7 +96,8 @@ func seekKeyPredicates(conditions []ScanCondition, nodes map[int32]*spannerpb.Pl
 // leadingEqualityPrefix counts leading declared key columns constrained by an
 // equality conjunct. It returns null unless the scan's conditions are
 // complete, declared keys are known, and every conjunct was classified.
-// Guards do not constrain keys and therefore neither extend nor end a prefix.
+// Guards and outer guards do not constrain keys and therefore neither extend
+// nor end a prefix. An exclusion constrains its key but is not an equality.
 func leadingEqualityPrefix(path AccessPath) *int64 {
 	if !path.ConditionsComplete || path.DeclaredKeyCount == nil {
 		return nil
@@ -193,7 +205,7 @@ func functionChildren(node *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanN
 	return children, true
 }
 
-func classifySeekConjunct(node *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanNode, bindings map[string]string) SeekKeyPredicate {
+func classifySeekConjunct(node *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanNode, bindings map[string]string, upstream func(variable string) bool) SeekKeyPredicate {
 	predicate := SeekKeyPredicate{Kind: SeekKeyPredicateUnknown}
 	if node == nil {
 		predicate.Index = -1
@@ -202,13 +214,27 @@ func classifySeekConjunct(node *spannerpb.PlanNode, nodes map[int32]*spannerpb.P
 	predicate.Index = node.GetIndex()
 	description := node.GetShortRepresentation().GetDescription()
 	predicate.Expression = description
-	bound, references, complete := scalarReferences(node, nodes, bindings)
+	bound, references, unbound, complete := scalarReferences(node, nodes, bindings)
 	if !complete {
 		return predicate
 	}
 	if references == 0 {
 		// No Reference at all: parameters, constants or functions of them.
 		predicate.Kind = SeekKeyPredicateGuard
+		return predicate
+	}
+	if bound == 0 {
+		// Every reference must be positively traced to an upstream producer;
+		// a lost or ambiguous binding stays unknown.
+		if upstream == nil {
+			return predicate
+		}
+		for _, variable := range unbound {
+			if !upstream(variable) {
+				return predicate
+			}
+		}
+		predicate.Kind = SeekKeyPredicateOuterGuard
 		return predicate
 	}
 	children, ok := functionChildren(node, nodes)
@@ -250,15 +276,20 @@ func classifySeekConjunct(node *spannerpb.PlanNode, nodes map[int32]*spannerpb.P
 		if name := column(0); name != "" && description == "STARTS_WITH("+desc(0)+", "+desc(1)+")" {
 			return set(SeekKeyPredicatePrefix, "STARTS_WITH", name)
 		}
-		for _, operator := range []string{"=", "<", "<=", ">", ">="} {
+		// The backend renders both != and <> as !=; only the observed
+		// spelling is recognized.
+		for _, operator := range []string{"=", "!=", "<", "<=", ">", ">="} {
 			if description != "("+desc(0)+" "+operator+" "+desc(1)+")" {
 				continue
 			}
 			for i := range 2 {
 				if name := column(i); name != "" {
 					kind := SeekKeyPredicateRange
-					if operator == "=" {
+					switch operator {
+					case "=":
 						kind = SeekKeyPredicateEquality
+					case "!=":
+						kind = SeekKeyPredicateExclusion
 					}
 					return set(kind, operator, name)
 				}
@@ -278,13 +309,14 @@ func classifySeekConjunct(node *spannerpb.PlanNode, nodes map[int32]*spannerpb.P
 }
 
 // scalarReferences counts Reference occurrences in a scalar subtree,
-// separately counting those bound to this scan's columns. Shared DAG nodes
+// separately counting those bound to this scan's columns, and returns the
+// variable names of the other references. Shared DAG nodes
 // are counted once per occurrence, so `$k = $k` built from one Reference node
 // still has two bound references. Anything that could hide a reference counts
 // as incomplete, which prevents classifying either a guard or a key comparison: subqueries,
 // dangling links, cycles, nodes other than Function, Parameter, Constant and
 // Reference, a compact non-constant leaf whose text mentions `$`, and oversized trees.
-func scalarReferences(root *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanNode, bindings map[string]string) (bound, total int, complete bool) {
+func scalarReferences(root *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanNode, bindings map[string]string) (bound, total int, unbound []string, complete bool) {
 	complete = true
 	const budget = 4096
 	steps := 0
@@ -300,8 +332,11 @@ func scalarReferences(root *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanN
 		switch node.GetDisplayName() {
 		case "Reference":
 			total++
-			if _, ok := bindings[strings.TrimPrefix(description, "$")]; ok {
+			variable := strings.TrimPrefix(description, "$")
+			if _, ok := bindings[variable]; ok {
 				bound++
+			} else {
+				unbound = append(unbound, variable)
 			}
 			return
 		case "Function", "Parameter", "Constant":
@@ -329,8 +364,8 @@ func scalarReferences(root *spannerpb.PlanNode, nodes map[int32]*spannerpb.PlanN
 		}
 	}
 	if root == nil {
-		return 0, 0, false
+		return 0, 0, nil, false
 	}
 	visit(root)
-	return bound, total, complete
+	return bound, total, unbound, complete
 }

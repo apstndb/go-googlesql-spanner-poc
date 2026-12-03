@@ -465,7 +465,9 @@
                   "prefix",
                   "null_point",
                   "not_null",
+                  "exclusion",
                   "guard",
+                  "outer_guard",
                   "unknown"
                 ]
               },
