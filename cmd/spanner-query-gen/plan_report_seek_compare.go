@@ -50,6 +50,9 @@ func prepareSeekComparison(config querygen.QueryCodegenConfig, plan *querygen.Qu
 	if err != nil {
 		return nil, err
 	}
+	if selected.Result == "row_count" || selected.Result == "row_set" {
+		return nil, fmt.Errorf("comparison target %q must be a direct Spanner GoogleSQL SELECT", target)
+	}
 	sql, err := parseSeekComparisonSQL(selected.SQL)
 	if err != nil {
 		return nil, fmt.Errorf("seek comparison target %q: %w", target, err)
@@ -282,9 +285,8 @@ func selectComparisonQuery(config querygen.QueryCodegenConfig, plan *querygen.Qu
 	}
 	configQuery := queryCodegenQueriesByName(config.Queries)[selected.Name]
 	schema := queryCodegenSchemasByName(config.Schemas)[selected.Catalog]
-	if schema.Dialect != "spanner" || !planReportFederatedQueryIsZero(configQuery.Federated) ||
-		selected.Result == "row_count" || selected.Result == "row_set" {
-		return nil, "", fmt.Errorf("comparison target %q must be a direct Spanner GoogleSQL SELECT", target)
+	if schema.Dialect != "spanner" || !planReportFederatedQueryIsZero(configQuery.Federated) {
+		return nil, "", fmt.Errorf("comparison target %q must use a Spanner GoogleSQL catalog", target)
 	}
 	return selected, sourceTargetID, nil
 }

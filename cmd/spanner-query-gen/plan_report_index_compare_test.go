@@ -11,7 +11,7 @@ import (
 func TestIndexCompareTargetsOneJoinAlias(t *testing.T) {
 	targets := []plancontract.ScanTarget{{Name: "T", Kind: "table", BaseTable: "T"}, {Name: "Idx", Kind: "secondary_index", BaseTable: "T"}}
 	sql := "SELECT a.Id FROM T@{FORCE_INDEX=Idx,SCAN_METHOD=BATCH} AS a JOIN T@{FORCE_INDEX=_BASE_TABLE} AS b ON a.Id=b.Id"
-	variants, err := indexPlanVariants(sql, "a", targets)
+	variants, err := indexPlanVariants(sql, "a", 0, targets)
 	if err != nil || len(variants) != 3 {
 		t.Fatalf("variants = %v, %v", variants, err)
 	}
@@ -24,7 +24,7 @@ func TestIndexCompareTargetsOneJoinAlias(t *testing.T) {
 		t.Fatalf("variants = %v", variants)
 	}
 	for _, ambiguous := range []string{"", "T"} {
-		if _, err := indexPlanVariants(sql, ambiguous, targets); err == nil {
+		if _, err := indexPlanVariants(sql, ambiguous, 0, targets); err == nil {
 			t.Fatalf("accepted ambiguous selector %q", ambiguous)
 		}
 	}

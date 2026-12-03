@@ -487,9 +487,11 @@ Usage of spanner-query-gen plan-report:
   -format string
         spannerplan tree format: current, traditional, or compact (default "current")
   -index-compare string
-        compare the optimizer choice, base table and declared secondary indexes for a registered SELECT
+        compare the optimizer choice, base table and declared secondary indexes for a registered SELECT, UPDATE or DELETE
+  -index-occurrence int
+        1-based occurrence among matching tables in SQL text order for --index-compare
   -index-table string
-        table name or alias to vary for --index-compare on a join
+        physical table name or alias to vary for --index-compare
   -measure-mutation-counts
         commit explicit one-row scenarios only in command-created fixture databases and check CommitStats against intervals
   -mutation-facts-file string
@@ -522,11 +524,23 @@ Usage of spanner-query-gen plan-report:
 
 ## Compare index choices
 
-Run `plan-report --config querygen.yaml --index-compare QueryName` to compare the optimizer choice, `_BASE_TABLE`, and each declared regular secondary index for a registered direct `SELECT` query. For a direct join, add `--index-table alias` to select which joined table input to vary:
+Run `plan-report --config querygen.yaml --index-compare QueryName` to compare the optimizer choice, `_BASE_TABLE`, and each declared regular secondary index for a registered Spanner GoogleSQL `SELECT` (including `WITH` CTEs, derived tables, correlated subqueries, and `UNION` queries) or `UPDATE`/`DELETE` (`PLAN`-only) statement:
 
 ```sh
 go run ./cmd/spanner-query-gen plan-report \
   --config querygen.yaml --index-compare ListOrders --optimizer-version 9
+```
+
+When a statement contains a single physical table occurrence, `--index-compare QueryName` selects it automatically. If more than one physical table occurrence matches, `--index-compare` fails by default instead of guessing:
+
+- Pass `--index-table NAME_OR_ALIAS` to filter matched physical table occurrences by SQL alias or physical table name.
+- Pass `--index-occurrence N` (1-based in SQL source order among the matched physical table occurrences) to pick one occurrence when the same table or alias appears multiple times, such as across `UNION` branches, self-joins, or correlated subqueries.
+- CTE references and implicit array paths are excluded from occurrence matching; only physical table references are candidates for `FORCE_INDEX` rewriting.
+
+```sh
+go run ./cmd/spanner-query-gen plan-report \
+  --config querygen.yaml --index-compare UnionTracks \
+  --index-table t --index-occurrence 2 --optimizer-version 9
 ```
 
 For example, with a query such as:
@@ -537,9 +551,9 @@ FROM Orders
 WHERE Region = @region AND RecordedAt >= @start AND Status = 'ACTIVE'
 ```
 
-each variant requests a structural `PLAN` with the same query parameters and surfaces declared key positions alongside scan-owned `seek_key_predicates`, `leading_equality_prefix`, and scan-local `residual_conditions`, while leaving unavailable key metadata or `unknown` conjunct classifications explicit and keeping rejected index hints visible as error rows alongside successful plans.
+each variant requests a structural `PLAN` with the same query parameters (`UPDATE` and `DELETE` run `PLAN`-only without committing) and surfaces declared key positions alongside scan-owned `seek_key_predicates`, `leading_equality_prefix`, and scan-local `residual_conditions`, while leaving unavailable key metadata or `unknown` conjunct classifications explicit and keeping rejected index hints visible as error rows alongside successful plans.
 
-Every comparison variant, including `optimizer`, is rendered from the parsed SQL AST with its own per-variant SQL hash, and predicates on an implicit primary-key suffix have no declared index `key_position`.
+Every comparison variant, including `optimizer`, is rendered from the parsed SQL AST with only the selected occurrence's `FORCE_INDEX` hint varied and its own per-variant SQL hash. Predicates on an implicit primary-key suffix have no declared index `key_position`.
 
 In JSON and YAML reports, base-table scans can also show report-only `relationship_hint` annotations (`index_back_join_candidate` paired with `source_index_scan` when a correlated primary-key lookup follows a secondary index scan, or `self_join_input` for repeated join inputs). Because `--index-compare` evaluates structural `AnalyzeQuery` `PLAN` shapes rather than data selectivity or execution cost, use `PROFILE` on representative data when you need latency or rows-read measurements (an opt-in `PROFILE` comparison mode remains future work).
 
