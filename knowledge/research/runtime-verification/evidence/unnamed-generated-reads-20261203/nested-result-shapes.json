@@ -5,6 +5,8 @@
   "omni": "2026.r4-lts.3@sha256:e1ee15b1b1f9e2f32ce9b9935998ce96f584ef60d3abe550d67dbc2a5eca521b",
   "emulator": "1.5.59@sha256:969af6a9349948fbfb4a826c18e160e258a4005f7c759f8e7f2dcec369cccba8",
   "outcome_key": {
+    "ok-0": "Zero rows returned",
+    "nullable-array-constructor": "Unimplemented: Spanner does not support array constructor syntax for a null-valued array of struct.",
     "ok-1": "One row returned",
     "bare-struct": "Unimplemented: A struct value cannot be returned as a column value.",
     "struct-constructor": "Unimplemented: This query returns a STRUCT value constructed by a scalar subquery or struct construction syntax.",
@@ -186,7 +188,7 @@
       "sql": "SELECT CAST(NULL AS ARRAY<STRUCT<children ARRAY<STRUCT<id INT64>>>>) AS xs",
       "managed": "nullable-array",
       "omni": "nullable-array",
-      "emulator": "nullable-array",
+      "emulator": "nullable-array-constructor",
       "generator": "ok"
     },
     {
