@@ -1,7 +1,9 @@
 package querygen
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -151,6 +153,10 @@ func unnamedSpannerResultName(name string, topLevel bool) bool {
 // planning and package namespace validation for both public entry points.
 // Audit-only catalog metadata and warnings remain in the plan projection.
 func resolveQueryCodegen(config QueryCodegenConfig, baseDir string) (*resolvedCodegen, error) {
+	return resolveGeneration(config, baseDir, false)
+}
+
+func resolveGeneration(config QueryCodegenConfig, baseDir string, keepGoing bool) (*resolvedCodegen, error) {
 	if len(config.Queries) == 0 && len(config.Writes) == 0 {
 		return nil, fmt.Errorf("no queries or writes configured")
 	}
@@ -169,60 +175,161 @@ func resolveQueryCodegen(config QueryCodegenConfig, baseDir string) (*resolvedCo
 	if err != nil {
 		return nil, err
 	}
-	structs := map[string][]goResultField{}
-	var queries []resolvedCodegenQuery
-	var querySpecs []resolvedQuerySpec
-	for i, query := range config.Queries {
-		if query.Name == "" {
-			return nil, fmt.Errorf("query name is required")
+	r := &resolvedCodegen{options: options, schemas: schemas, structs: map[string][]goResultField{}, writeStructFields: map[string][]goResultField{}}
+	var failures []error
+	// A shared DDL read or parse failure belongs to the catalog. Report it
+	// once and continue checking targets in the remaining catalogs.
+	catalogOK := map[string]bool{}
+	checkCatalog := func(name string) bool {
+		if ok, seen := catalogOK[name]; seen {
+			return ok
 		}
-		if err := validateQueryCodegenQuery(query); err != nil {
-			return nil, err
-		}
-		query, err := resolveCodegenQuerySQL(schemas, query, baseDir)
-		if err != nil {
-			return nil, err
-		}
-		if err := validateQueryCodegenParams(query); err != nil {
-			return nil, err
-		}
-		fields, variants, valueTable, err := analyzeCodegenQuery(schemas, query, baseDir)
-		if err != nil {
-			return nil, err
-		}
-		fields, err = applyRequiredFields(fields, query.Required, query.RequiredPolicy)
-		if err != nil {
-			return nil, fmt.Errorf("query %s: %w", query.Name, err)
-		}
-		structName := queryResultStructName(query)
-		spec, err := newResolvedQuerySpec(schemas, query, structName, i)
-		if err != nil {
-			return nil, err
-		}
-		if err := validateUniqueQueryResultFieldNamesAtPath(fields, "", spec.isSpannerStructRead()); err != nil {
-			return nil, fmt.Errorf("query %s: %w", query.Name, err)
-		}
-		item := resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec, valueTable: valueTable}
-		merged, err := mergeGoResultFields(structs[structName], fields)
-		if err != nil {
-			if issue := item.spannerDecoderIssue(); issue != nil {
-				return nil, fmt.Errorf("query %s result_struct %s: %s (%w)", query.Name, structName, issue.Message, err)
+		schema, found := schemas[name]
+		if found && strings.EqualFold(emptyDefault(schema.Dialect, "spanner"), "spanner") && schema.DDL != "" {
+			if _, err := codegenSpannerCatalog(schema, baseDir); err != nil {
+				failures = append(failures, fmt.Errorf("catalog %s: %w", name, err))
+				catalogOK[name] = false
+				return false
 			}
-			return nil, fmt.Errorf("query %s result_struct %s: %w", query.Name, structName, err)
 		}
-		structs[structName] = merged
-		queries = append(queries, item)
-		querySpecs = append(querySpecs, spec)
+		catalogOK[name] = true
+		return true
 	}
-	writeStructFields, writeSpecs, err := planWriteSpecs(schemas, config.Writes, baseDir, structs, options.Target)
+	for i, query := range config.Queries {
+		if keepGoing {
+			if name, err := querySourceName(schemas, query); err == nil && !checkCatalog(name) {
+				continue
+			}
+		}
+		item, err := resolveGenerationQuery(schemas, baseDir, query, i)
+		if err == nil {
+			err = r.acceptQuery(item, keepGoing)
+		}
+		if err != nil {
+			if !keepGoing {
+				return nil, err
+			}
+			failures = append(failures, err)
+		}
+	}
+	for i, write := range config.Writes {
+		if keepGoing && !checkCatalog(writeSourceName(schemas, write)) {
+			continue
+		}
+		spec, err := resolveWriteSpec(schemas, write, baseDir)
+		if err == nil {
+			spec.Index = i
+			err = r.acceptWrite(spec, keepGoing)
+		}
+		if err != nil {
+			if !keepGoing {
+				return nil, err
+			}
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) > 0 {
+		return nil, errors.Join(failures...)
+	}
+	r.writeSpecs, err = attachWriteSpecNames(r.writeSpecs, r.writeStructFields, r.structs, options.Target)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateGeneratedPackageNamespace(querySpecs, writeSpecs, structs, writeStructFields, options.Target); err != nil {
+	if err := r.validateNamespace(); err != nil {
 		return nil, err
 	}
-	return &resolvedCodegen{
-		options: options, schemas: schemas, queries: queries, querySpecs: querySpecs,
-		structs: structs, writeSpecs: writeSpecs, writeStructFields: writeStructFields,
-	}, nil
+	return r, nil
+}
+
+func resolveGenerationQuery(schemas map[string]QueryCodegenSchema, baseDir string, query QueryCodegenQuery, index int) (resolvedCodegenQuery, error) {
+	if query.Name == "" {
+		return resolvedCodegenQuery{}, fmt.Errorf("query name is required")
+	}
+	if err := validateQueryCodegenQuery(query); err != nil {
+		return resolvedCodegenQuery{}, err
+	}
+	query, err := resolveCodegenQuerySQL(schemas, query, baseDir)
+	if err != nil {
+		return resolvedCodegenQuery{}, err
+	}
+	if err := validateQueryCodegenParams(query); err != nil {
+		return resolvedCodegenQuery{}, err
+	}
+	fields, variants, valueTable, err := analyzeCodegenQuery(schemas, query, baseDir)
+	if err != nil {
+		return resolvedCodegenQuery{}, err
+	}
+	fields, err = applyRequiredFields(fields, query.Required, query.RequiredPolicy)
+	if err != nil {
+		return resolvedCodegenQuery{}, fmt.Errorf("query %s: %w", query.Name, err)
+	}
+	structName := queryResultStructName(query)
+	spec, err := newResolvedQuerySpec(schemas, query, structName, index)
+	if err != nil {
+		return resolvedCodegenQuery{}, err
+	}
+	if err := validateUniqueQueryResultFieldNamesAtPath(fields, "", spec.isSpannerStructRead()); err != nil {
+		return resolvedCodegenQuery{}, fmt.Errorf("query %s: %w", query.Name, err)
+	}
+	return resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec, valueTable: valueTable}, nil
+}
+
+func (r *resolvedCodegen) validateNamespace() error {
+	return validateGeneratedPackageNamespace(r.querySpecs, r.writeSpecs, r.structs, r.writeStructFields, r.options.Target)
+}
+
+// When collecting errors, a rejected target must not claim DTO fields or
+// generated identifiers that would mask errors in later targets.
+func (r *resolvedCodegen) acceptQuery(item resolvedCodegenQuery, keepGoing bool) error {
+	candidate := *r
+	if keepGoing {
+		if issue := item.spannerDecoderIssue(); issue != nil {
+			return fmt.Errorf("query %s: %s", item.query.Name, issue.Message)
+		}
+		if item.spec.BuilderFunc != "" {
+			if _, _, err := emitQueryGoBuilder(item.query, item.spec.BuilderFunc, item.spec.ParamsType); err != nil {
+				return fmt.Errorf("query %s: %w", item.query.Name, err)
+			}
+		}
+		candidate.structs = maps.Clone(r.structs)
+	}
+	name := item.spec.ResultStruct
+	merged, err := mergeGoResultFields(candidate.structs[name], item.fields)
+	if err != nil {
+		if issue := item.spannerDecoderIssue(); issue != nil {
+			return fmt.Errorf("query %s result_struct %s: %s (%w)", item.query.Name, name, issue.Message, err)
+		}
+		return fmt.Errorf("query %s result_struct %s: %w", item.query.Name, name, err)
+	}
+	candidate.structs[name] = merged
+	candidate.queries = append(candidate.queries, item)
+	candidate.querySpecs = append(candidate.querySpecs, item.spec)
+	if keepGoing {
+		if err := candidate.validateNamespace(); err != nil {
+			return err
+		}
+	}
+	*r = candidate
+	return nil
+}
+
+func (r *resolvedCodegen) acceptWrite(spec resolvedWriteSpec, keepGoing bool) error {
+	candidate := *r
+	if keepGoing {
+		candidate.structs = maps.Clone(r.structs)
+		candidate.writeStructFields = maps.Clone(r.writeStructFields)
+	}
+	if err := candidate.addWrite(spec); err != nil {
+		return err
+	}
+	if keepGoing {
+		if _, err := attachWriteSpecNames(candidate.writeSpecs, candidate.writeStructFields, candidate.structs, candidate.options.Target); err != nil {
+			return err
+		}
+		if err := candidate.validateNamespace(); err != nil {
+			return err
+		}
+	}
+	*r = candidate
+	return nil
 }

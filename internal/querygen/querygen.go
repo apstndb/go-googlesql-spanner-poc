@@ -326,7 +326,17 @@ type QueryCodegenPlanField struct {
 }
 
 func GenerateQueryCode(config QueryCodegenConfig, baseDir string) (string, error) {
-	resolved, err := resolveQueryCodegen(config, baseDir)
+	return generateQueryCode(config, baseDir, false)
+}
+
+// GenerateQueryCodeKeepGoing validates independent generation targets before
+// reporting errors. It returns complete Go code only if all checks succeed.
+func GenerateQueryCodeKeepGoing(config QueryCodegenConfig, baseDir string) (string, error) {
+	return generateQueryCode(config, baseDir, true)
+}
+
+func generateQueryCode(config QueryCodegenConfig, baseDir string, keepGoing bool) (string, error) {
+	resolved, err := resolveGeneration(config, baseDir, keepGoing)
 	if err != nil {
 		return "", err
 	}
@@ -2285,34 +2295,23 @@ func emitWriteCode(writeStructFields map[string][]goResultField, writeSpecs []re
 	return imports, b.String(), nil
 }
 
-func planWriteSpecs(schemas map[string]QueryCodegenSchema, writes []QueryCodegenWrite, baseDir string, sharedStructFields map[string][]goResultField, target GoStructTarget) (map[string][]goResultField, []resolvedWriteSpec, error) {
-	writeStructFields := map[string][]goResultField{}
-	writeSpecs := make([]resolvedWriteSpec, 0, len(writes))
-	for i, write := range writes {
-		spec, err := resolveWriteSpec(schemas, write, baseDir)
-		if err != nil {
-			return nil, nil, err
+// addWrite merges only this write's input fields after validating their
+// compatibility with fields already contributed by other targets.
+func (r *resolvedCodegen) addWrite(spec resolvedWriteSpec) error {
+	fields := r.writeStructFields
+	if existing, ok := r.structs[spec.InputStruct]; ok {
+		if err := validateSharedWriteInputFields(spec, existing); err != nil {
+			return err
 		}
-		spec.Index = i
-		structFields := writeStructFields
-		if existing, ok := sharedStructFields[spec.InputStruct]; ok {
-			if err := validateSharedWriteInputFields(spec, existing); err != nil {
-				return nil, nil, err
-			}
-			structFields = sharedStructFields
-		}
-		merged, err := mergeGoResultFields(structFields[spec.InputStruct], spec.Fields)
-		if err != nil {
-			return nil, nil, fmt.Errorf("write %s input_struct %s: %w", write.Name, spec.InputStruct, err)
-		}
-		structFields[spec.InputStruct] = merged
-		writeSpecs = append(writeSpecs, spec)
+		fields = r.structs
 	}
-	writeSpecs, err := attachWriteSpecNames(writeSpecs, writeStructFields, sharedStructFields, target)
+	merged, err := mergeGoResultFields(fields[spec.InputStruct], spec.Fields)
 	if err != nil {
-		return nil, nil, err
+		return fmt.Errorf("write %s input_struct %s: %w", spec.Name, spec.InputStruct, err)
 	}
-	return writeStructFields, writeSpecs, nil
+	fields[spec.InputStruct] = merged
+	r.writeSpecs = append(r.writeSpecs, spec)
+	return nil
 }
 
 func validateSharedWriteInputFields(spec resolvedWriteSpec, fields []goResultField) error {
@@ -2348,6 +2347,16 @@ type resolvedWriteSpec struct {
 	ParamNames      map[string]string
 }
 
+func writeSourceName(schemas map[string]QueryCodegenSchema, write QueryCodegenWrite) string {
+	sourceName := write.Catalog
+	if sourceName == "" && len(schemas) == 1 {
+		for name := range schemas {
+			sourceName = name
+		}
+	}
+	return sourceName
+}
+
 func resolveWriteSpec(schemas map[string]QueryCodegenSchema, write QueryCodegenWrite, baseDir string) (resolvedWriteSpec, error) {
 	if write.Name == "" {
 		return resolvedWriteSpec{}, fmt.Errorf("write name is required")
@@ -2362,12 +2371,7 @@ func resolveWriteSpec(schemas map[string]QueryCodegenSchema, write QueryCodegenW
 	if err := validateWriteOperation(operation); err != nil {
 		return resolvedWriteSpec{}, fmt.Errorf("write %s: %w", write.Name, err)
 	}
-	sourceName := write.Catalog
-	if sourceName == "" && len(schemas) == 1 {
-		for name := range schemas {
-			sourceName = name
-		}
-	}
+	sourceName := writeSourceName(schemas, write)
 	schema, ok := schemas[sourceName]
 	if !ok {
 		return resolvedWriteSpec{}, fmt.Errorf("write %s: unknown source %q", write.Name, sourceName)
