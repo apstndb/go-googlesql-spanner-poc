@@ -95,7 +95,10 @@ architecture.
   and compact outcomes, with dialect and runtime identity. Compare managed,
   Emulator 1.5.59 and Omni r5.2/r6
   against LTS.3, distinguishing analyzer rejection, PLAN rejection and
-  returned row metadata. Prioritize these controls before adding diagnostics:
+  returned row metadata. Add the existing direct STRUCT and top-level
+  `SELECT AS VALUE` runtime observations to the
+  [generated-reader note](knowledge/research/runtime-verification/unnamed-generated-reads-20261203.md)
+  alongside its array-subquery controls. Prioritize these controls before adding diagnostics:
   - Compare `ARRAY_AGG(STRUCT(...))` on empty and populated input with an
     explicitly typed empty-array fallback using `COALESCE`.
   - Run `ROW_NUMBER` and `SUM` separately and together with identical and
@@ -146,8 +149,9 @@ config/output freeze (v1 freeze is deliberately deferred).
 - [ ] **Complete the remaining PROFILE comparisons for seek width.** The
   [Omni predicate controls](tools/spanner-query-plan-shape/predicate_seek_controls_omni_test.go)
   already cover outer guards, next-key ranges and nullable index lookups.
-  Compare a function of a correlated value with a precomputed slot in both
-  batch modes, and compare nullable index and primary-key lookups with a
+  Repeat the computed-versus-stored hash comparison with
+  `BATCH_MODE=TRUE` to complement the existing `FALSE` profile. Compare
+  nullable index and primary-key lookups with a
   non-NULL literal under `AUTO_PARAMETER=OFF` and with a NULL binding.
   Record result rows and scan-local rows and seeks for true, false and NULL
   inputs. Distinguish an omitted counter from zero.
@@ -290,9 +294,11 @@ are out of scope.
   random databases.** [Issue #30](https://github.com/apstndb/spanalyzer/issues/30)
   also covered `plan-report`, which already retains databases by default and
   supports [opt-in cleanup](cmd/spanner-query-gen/README.md#usage). The
-  generated-query and operator-family tests still request random databases
-  on a shared endpoint. Verify the chosen test policy after both success and
-  failure, including continued access to a pre-existing database.
+  generated-query, operator-family, scan-relationship, and plan-report
+  feedback tests still request random databases on a shared endpoint. The
+  [Omni SQL-choice test](cmd/spanner-query-gen/sql_choice_omni_test.go)
+  does so through its shared helper. Verify the chosen test policy after
+  success and failure, including continued access to a pre-existing database.
 - [ ] **Consider surfacing testcontainers Docker-host discovery failures as
   errors instead of panics** (spanemuboost propagates the
   `rootless Docker not found` panic from `MustExtractDockerHost`; a wrapped
