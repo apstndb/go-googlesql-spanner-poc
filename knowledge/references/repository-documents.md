@@ -28,6 +28,9 @@ the groups below relate when their contents appear to disagree.
   and routes to canonical guides.
 - [Development guide](../../DEVELOPMENT.md) - module checks, push gate, pinned
   runtime selection, and documentation/evidence maintenance.
+- [Experimental spanalyzer skill](../../skills/spanalyzer/SKILL.md) - compact
+  agent guide for offline SQL and mutation analysis, code generation, Omni PLAN,
+  and offline comparison of captured PROFILE results.
 - [Analyzer command guide](../../cmd/spanner-analyzer/README.md) - detailed
   analyzer CLI examples, formats, dialects, and mutation-count inputs.
 - [AGENTS](../../AGENTS.md) - repository rules for coding agents, including

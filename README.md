@@ -66,6 +66,7 @@ mutation-count preview API. The Go `Example` tests provide runnable API examples
 
 | Goal | Start here |
 | --- | --- |
+| Choose a CLI workflow with a coding agent | [Experimental spanalyzer skill](skills/spanalyzer/SKILL.md) |
 | Call the Go library and browse runnable examples | [Package documentation](https://pkg.go.dev/github.com/apstndb/spanalyzer) |
 | Analyze SQL types or mutation counts from the CLI | [Analyzer command guide](cmd/spanner-analyzer/README.md) |
 | Generate Go query code or collect plan reports | [spanner-query-gen guide](cmd/spanner-query-gen/README.md) |
