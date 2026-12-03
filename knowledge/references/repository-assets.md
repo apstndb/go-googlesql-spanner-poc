@@ -51,6 +51,7 @@ asset_families:
   - id: query-generator-fixtures
     paths:
       - cmd/spanner-query-gen/testdata/plan_fixtures/*.json
+      - cmd/spanner-query-gen/testdata/scan_relationships/*.json
       - testdata/querygen.yaml
   - id: write-accounting-fixtures
     paths:
@@ -168,8 +169,10 @@ tree.
 
 The query-generator fixture family includes the representative
 [`plan_fixtures`](../../cmd/spanner-query-gen/testdata/plan_fixtures/) used by
-plan-report and classification tests, plus the repository's
-[`querygen.yaml`](../../testdata/querygen.yaml) example configuration.
+plan-report and classification tests, the raw
+[scan-relationship plan fixtures](../../cmd/spanner-query-gen/testdata/scan_relationships/),
+and the repository's [`querygen.yaml`](../../testdata/querygen.yaml) example
+configuration.
 
 ## Write-accounting fixtures
 
