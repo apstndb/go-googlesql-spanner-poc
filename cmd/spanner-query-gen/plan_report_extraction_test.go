@@ -109,6 +109,9 @@ func TestExtractionEnumeratedVariantsAndUnanalysedSources(t *testing.T) {
 		if (err == nil) != ok {
 			t.Fatalf("unexpected validation: %v", err)
 		}
+		if ok && len(evidence.Unanalysed) != len(m.Unanalysed) {
+			t.Fatal("unanalysed entries were lost")
+		}
 		if ok && (evidence.ManifestSHA256 != planReportDigest(string(data)) || evidence.Attestation != "caller") {
 			t.Fatal("missing caller attestation or byte digest")
 		}
@@ -122,7 +125,12 @@ func TestExtractionEnumeratedVariantsAndUnanalysedSources(t *testing.T) {
 	m.Origins = nil
 	plan.Queries = nil
 	m.Unanalysed = []sourceGap{{sourceLocation: sourceLocation{Source: "app/orders.go"}, Reason: "runtime branch"}}
+	m.Unanalysed = append(m.Unanalysed, m.Unanalysed[0])
 	check(true)
+	gaps := extractionSchema()["properties"].(map[string]any)["unanalysed"].(map[string]any)
+	if gaps["uniqueItems"] == true {
+		t.Fatal("schema rejects identical unanalysed entries")
+	}
 }
 
 func TestExtractionFederatedInnerSQL(t *testing.T) {

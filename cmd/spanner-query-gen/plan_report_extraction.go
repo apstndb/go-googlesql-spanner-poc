@@ -194,7 +194,9 @@ func extractionSchema() map[string]interface{} {
 	origin["if"] = map[string]any{"properties": map[string]any{"fidelity": map[string]any{"const": "substituted"}}}
 	origin["then"] = map[string]any{"required": []string{"reason"}}
 	gap := objectSchema([]interface{}{"source", "reason"}, map[string]interface{}{"source": stringSchema("Logical source path."), "lines": lines, "reason": stringSchema("Reason for missing coverage.")})
-	schema := objectSchema([]interface{}{"version", "attestation", "manifest_sha256"}, map[string]interface{}{"attestation": map[string]interface{}{"const": "caller"}, "manifest_sha256": patternStringSchema("^[0-9a-f]{64}$", "Digest of the supplied manifest bytes."), "version": map[string]interface{}{"const": "v1alpha1"}, "origins": arraySchema(origin), "unanalysed": arraySchema(gap)})
+	// Independent extraction sites can report identical whole-source gaps.
+	gaps := map[string]any{"type": "array", "minItems": 1, "items": gap}
+	schema := objectSchema([]interface{}{"version", "attestation", "manifest_sha256"}, map[string]interface{}{"attestation": map[string]interface{}{"const": "caller"}, "manifest_sha256": patternStringSchema("^[0-9a-f]{64}$", "Digest of the supplied manifest bytes."), "version": map[string]interface{}{"const": "v1alpha1"}, "origins": arraySchema(origin), "unanalysed": gaps})
 	schema["anyOf"] = []map[string]any{{"required": []string{"origins"}}, {"required": []string{"unanalysed"}}}
 	return schema
 }

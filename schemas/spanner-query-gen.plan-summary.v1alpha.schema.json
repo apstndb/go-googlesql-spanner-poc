@@ -3318,8 +3318,7 @@
             "type": "object"
           },
           "minItems": 1,
-          "type": "array",
-          "uniqueItems": true
+          "type": "array"
         },
         "version": {
           "const": "v1alpha1"
