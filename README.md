@@ -76,6 +76,17 @@ Antigravity CLI. In Codex, start it with `$spanalyzer`.
 The inferred fields are `SingerId` (`INT64`), `BirthDate` (`DATE`), and
 `SingerInfo` (`BYTES`).
 
+This follow-up estimates a Mutation API update on the same table.
+
+```text
+/spanalyzer Estimate mutation units for setting only LastName to "Reed" on the existing singer with SingerId 1. Compare an unknown old surname with the old rows (Ada, Reed) and (Ada, Park).
+```
+
+With a secondary index on `(FirstName, LastName)`, the offline estimate is
+2–4 mutation units when the old surname is unknown. Supplying the old row
+narrows it to 2 for `(Ada, Reed)` (index entry unchanged) or 4 for
+`(Ada, Park)` (index entry replaced).
+
 ## Library components
 
 To embed analysis in Go programs, see the
