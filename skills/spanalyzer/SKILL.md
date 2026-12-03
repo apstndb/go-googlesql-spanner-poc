@@ -1,11 +1,13 @@
 ---
 name: spanalyzer
-description: Experimental workflow for using spanalyzer with Cloud Spanner GoogleSQL. Use it to infer result types, classify mixed SQL, check generated Go code, estimate mutation units, inspect Omni plans, or compare captured read profiles.
+description: Experimental workflow for using spanalyzer (spanner-analyzer and spanner-query-gen) with Cloud Spanner GoogleSQL. Use it to infer result types, classify mixed SQL, check generated Go code, estimate mutation units, inspect Omni plans, or compare captured read profiles.
 ---
 
 # Use spanalyzer (experimental)
 
-Run the examples from the root of an `apstndb/spanalyzer` checkout so both CLIs use the same revision as the mutable `v1alpha` query-generator config. Use `spanner-analyzer` for offline SQL analysis and mutation estimates. Use `spanner-query-gen` for Go code generation, Omni query plans and offline PROFILE comparisons. Record `git rev-parse HEAD` with saved reports.
+Open this skill by path or copy `skills/spanalyzer` into your agent's local skills directory. Run the examples from the root of an `apstndb/spanalyzer` checkout so both CLIs use the same revision as the mutable `v1alpha` query-generator config. Use `spanner-analyzer` for offline SQL analysis and mutation estimates. Use `spanner-query-gen` for Go code generation, Omni query plans and offline PROFILE comparisons. Record `git rev-parse HEAD` with saved reports.
+
+For files in another project, pass absolute paths to `--ddl`, `--sql-file` or `--config`. Paths declared in the query-generator config are relative to its directory.
 
 ## Start with SQL or a schema
 
@@ -26,7 +28,7 @@ Supply `--ddl` for application tables and `--proto-descriptors-file` for referen
 | Which access path did Omni choose? | Use `spanner-query-gen plan-report` to call Omni `AnalyzeQuery` for a structural PLAN. Inspect `target_summary` and each `queries[].status` before interpreting scan, seek and residual conditions. A report can contain both successful and failed targets. |
 | Did the index change the amount of data read? | Run `spanner-query-gen profile-compare --baseline <base.json> --candidate <index.json>` offline. Capture a pair for each binding value. Within a pair, use the same `case_id` and typed bindings. The comparison rejects mismatched case IDs, bindings, result types or row multisets. Inspect `ordered_equal` when order matters. |
 
-To preview Go on stdout while leaving the sample config's `querydemo.sql.go` untouched, run
+This command previews the generated Go code on stdout and preserves the sample config's `querydemo.sql.go`.
 
 ```sh
 go run ./cmd/spanner-query-gen generate --config testdata/querygen.yaml --out -
@@ -49,4 +51,4 @@ go run ./cmd/spanner-analyzer --mode mutation_count \
 
 For this DDL and one-row update, `bounds.total_under_model` spans 3 to 6 mutation units. Adding `--mutation-facts-file testdata/mutation-count/old-row.json` narrows `effective` to 3 under the asserted old-row values. The original bounds remain visible.
 
-For a batch, use `--mutation-transaction-file testdata/mutation-count/transaction.json` with `--ddl testdata/mutation-count/transaction.sql`. This estimates an ordered DML and buffered-mutation batch offline. For observed CommitStats, `spanner-query-gen plan-report --measure-mutation-counts` requires explicit scenarios in `--mutation-facts-file` and commits writes in command-created fixture databases. Run measurement separately from index or seek comparisons. [Mutation-count workflow](https://github.com/apstndb/spanalyzer/blob/main/cmd/spanner-query-gen/README.md#runnable-mutation-count-workflow)
+For a batch, use `--mutation-transaction-file testdata/mutation-count/transaction.json` with `--ddl testdata/mutation-count/transaction.sql`. This estimates an ordered DML and buffered-mutation batch offline. The example returns `upper: null`, meaning the model cannot establish an upper bound. Adding `--mutation-facts-file testdata/mutation-count/transaction-facts.json` raises the lower bound from 0 to 3 and leaves the upper bound open. For observed CommitStats, `spanner-query-gen plan-report --measure-mutation-counts` requires explicit scenarios in `--mutation-facts-file` and commits writes in command-created fixture databases. Run measurement separately from index or seek comparisons. [Mutation-count workflow](https://github.com/apstndb/spanalyzer/blob/main/cmd/spanner-query-gen/README.md#runnable-mutation-count-workflow)
