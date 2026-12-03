@@ -55,6 +55,27 @@ bytes, latency, or commit success. See the
 [mutation-count feature map](knowledge/concepts/mutation-count-analysis.md) for
 library, CLI, transaction, queue, and measurement workflows.
 
+### Agent skill (experimental)
+
+Copy the contents of `skills/spanalyzer/` into the directory for your agent.
+Run the [skill examples](skills/spanalyzer/SKILL.md) from a spanalyzer checkout.
+
+| Agent | Skill directory | Invocation |
+| --- | --- | --- |
+| Codex | `~/.codex/skills/spanalyzer/` | `$spanalyzer` |
+| Claude Code | `~/.claude/skills/spanalyzer/` | `/spanalyzer` |
+| Antigravity CLI | `~/.gemini/config/skills/spanalyzer/` | `/spanalyzer` |
+
+With the `Singers` table DDL available, try this prompt in Claude Code or
+Antigravity CLI. In Codex, start it with `$spanalyzer`.
+
+```text
+/spanalyzer Using the Singers table DDL, infer the result types of SELECT SingerId, BirthDate, SingerInfo FROM Singers.
+```
+
+The inferred fields are `SingerId` (`INT64`), `BirthDate` (`DATE`), and
+`SingerInfo` (`BYTES`).
+
 ## Library components
 
 To embed analysis in Go programs, see the
