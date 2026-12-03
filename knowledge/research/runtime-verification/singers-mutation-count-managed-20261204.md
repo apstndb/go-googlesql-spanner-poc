@@ -18,6 +18,7 @@ Spanner GoogleSQL in `regional-asia-northeast1` matched the
 spanalyzer at `ca4d303`. The [capture](evidence/singers-mutation-count-managed-20261204/observations.json)
 records the effective bounds, before and after rows, commit timestamps and
 `CommitStats.mutation_count`.
+The instance configuration came from a Spanner instance describe before the run.
 
 | Old row supplied to spanalyzer | Row before commit | Effective estimate | Managed mutation count |
 | --- | --- | ---: | ---: |
