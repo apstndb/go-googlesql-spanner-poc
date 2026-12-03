@@ -535,6 +535,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/singers-mutation-count-managed-20261204",
+      "path": "knowledge/research/runtime-verification/singers-mutation-count-managed-20261204.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/spanemuboost-alpha-downstream-20261007",
       "path": "knowledge/research/runtime-verification/spanemuboost-alpha-downstream-20261007.md",
       "parent_entry_id": "research/runtime-verification/index",

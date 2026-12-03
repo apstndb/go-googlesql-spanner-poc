@@ -1,7 +1,8 @@
 {
-  "recorded_on": "2026-12-03",
+  "recorded_on": "2026-12-04",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
+    "singers-mutation-count-managed-20261204/observations.json": "79944cc84fe551ce909d8a8a8c725a77b49f908fc537a6f28b75ada1cc452e7b",
     "catalog-identity-20260906/probe.go.txt": "adc1c9869760432b65d7af4aef306a41c51967f2091bf7329acadab4b6ec5db3",
     "catalog-identity-20260906/runtime.log": "c6ba4f3ba446eccbdd0baf20fb20a568776047850237b03549d9bb8c62ce9816",
     "column-semantic-options-20260918/build.txt": "f593275ca6fb8eca9db2cc14604dcd6a16a53cc38f9aef8c6fe522716dbd8189",
