@@ -248,6 +248,10 @@ queries:
 				if report.Status != "partial" || len(report.Queries) != 5 {
 					t.Fatalf("partial plan lost queries: %s", &out)
 				}
+				q := report.Queries[2]
+				if q.Name != "Unnamed" || q.Status != "ok" || len(q.Warnings) != 1 || q.Warnings[0].Rule != "unnamed-spanner-result-field" {
+					t.Fatalf("decoder warning lost or moved: %+v", q)
+				}
 				diagnostics = report.PlanningErrors
 			} else {
 				var report vetReport
