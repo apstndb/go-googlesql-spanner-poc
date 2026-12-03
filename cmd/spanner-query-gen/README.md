@@ -58,6 +58,7 @@ five-module layout.
 | Configure catalogs and emitted Go | [Minimal Config](#minimal-config) |
 | Analyze and explicitly measure mutation counts | [Runnable mutation-count workflow](#runnable-mutation-count-workflow) |
 | Choose among finite SQL variants | [Closed SQL choices](#closed-sql-choices) |
+| Investigate an application query | [Plan-report investigations](#plan-report-investigations) |
 | Compare seekable key sizes | [Compare seekable key sizes](#compare-seekable-key-sizes) |
 | Evaluate plan-report contracts | [Plan-report contracts](#plan-report-contracts) |
 | Analyze federated queries | [EXTERNAL_QUERY](#external_query) and [Spanner External Datasets](#spanner-external-datasets) |
@@ -534,6 +535,27 @@ Usage of spanner-query-gen plan-report:
   -wrap-width int
         maximum rendered plan width; 0 disables wrapping
 ```
+
+## Plan-report investigations
+
+Use a structural plan to inspect how Spanner reads a table. Use completed profiles to measure how much it read for particular parameter values.
+
+Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to identify the DDL for `catalogs[].ddl` and the DML and queries to inspect separately. Enumerate allowed sort keys, tables, or projections when the application constructs SQL. Give distinct result shapes and different DML shapes (including `INSERT` column lists) separate query names. If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and may add, remove, or alter a Sort. Record the substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) · [Closed SQL choices](#closed-sql-choices) · [SQL extraction provenance](#sql-extraction-provenance).
+
+An `outer_guard` uses values supplied outside the scan. An `exclusion` removes a value from a key range. Neither contributes an equality to the leading prefix. For joins, `physical_source_index_scan` identifies the same-table index that supplied the primary key for a lookup. The same scan can also carry `self_join_input`. To vary the index for just one occurrence of a table in a query, use `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among the matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) · [Compare index choices](#compare-index-choices).
+
+We observed two optimizer choices on empty tables in Omni `2026.r4-lts.3`, optimizer version 9. With a forced base-table scan on the outer side of an Apply join, equality on a nullable column with a unique index yielded a non-batched Cross Apply. With a non-unique index on that column, the plan included Create Batch and a BatchScan. In a separate query, `SELECT MAX(Lo)` using a forced ascending index on `(Lo, Hi)` produced an IndexScan and Aggregate with no Limit. Recheck these shapes when changing the schema, hints, or optimizer version. See [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors).
+
+A non-covering index can read each match twice, once in the index and once in the table. We ran `SELECT Id, Seq, Payload FROM SampleItems WHERE Seq > @bound ORDER BY Seq` with and without a forced `BySeq(Seq)` index. The table contained 1,000 distinct sequence values from 1 through 1,000. In the same read-only transaction on Omni `2026.r4-lts.3` with optimizer version 9, `profile-compare` confirmed identical ordered results within each pair. See [Compare captured PROFILE results](#compare-captured-profile-results).
+
+| `@bound` | Rows | Baseline `rows_scanned` | `BySeq` `rows_scanned` |
+| --- | --- | --- | --- |
+| `990` | `10` | `1000` | `20` (`10 + 10`) |
+| `100` | `900` | `1000` | `1800` (`900 + 900`) |
+
+The table shows rows returned and rows scanned for this fixture. Estimating latency requires repeated measurements on representative data.
+
+For writes, per-operation `mutation_counts` depend on the schema and row facts. The application determines which writes share a commit. Supply a complete transaction to `spanner-analyzer --mode mutation_count --mutation-transaction-file` to analyze that batch. Register a `SELECT` that runs before buffering a Mutation as its own `plan-report` query to inspect its scans. [Runnable mutation-count workflow](#runnable-mutation-count-workflow) · [Mutation-count analysis](../../knowledge/concepts/mutation-count-analysis.md).
 
 ## Compare index choices
 
