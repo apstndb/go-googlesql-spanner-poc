@@ -57,8 +57,9 @@ library, CLI, transaction, queue, and measurement workflows.
 
 ### Agent skill (experimental)
 
-Copy the repository's `skills/spanalyzer/` directory to the location for your
-agent so it contains [SKILL.md](skills/spanalyzer/SKILL.md).
+Copy the contents of `skills/spanalyzer/` into the directory for your agent.
+The [skill](skills/spanalyzer/SKILL.md) runs the CLI from a spanalyzer checkout
+or uses an available binary.
 
 | Agent | Skill directory | Invocation |
 | --- | --- | --- |
