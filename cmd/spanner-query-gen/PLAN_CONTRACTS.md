@@ -940,6 +940,8 @@ or logical table occurrence counts. Repeated occurrences in a single join can al
 `source_index_scan` is assigned only when the physical index source is unique
 and the target table has a single logical occurrence.
 
+When tracing through an inner `Cross Apply` or `Distributed Cross Apply`, an undeclared slot passes through unchanged, and a `Batch` or `Map` output must rename one bare slot. The trace enters only the input or `Map` side that contains the slot's single producer along a single-parent relational chain. This covers chained apply joins in which the secondary-index scan follows an unrelated scan under the same `Create Batch`. Multiple or unreachable producers, computed outputs, and other apply operators leave `physical_source_index_scan` unset.
+
 Full and summary JSON and YAML reports include an optional
 `unresolved_references` list on each scan condition. This lexically sorted,
 deduplicated list records typed backend `Reference` symbols that lack a
