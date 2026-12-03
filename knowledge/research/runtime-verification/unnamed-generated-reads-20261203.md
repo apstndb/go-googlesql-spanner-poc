@@ -11,6 +11,9 @@ sources:
   - id: observations
     title: Runtime identities, Go client version and decoder outcomes
     resource: evidence/unnamed-generated-reads-20261203/observations.json
+  - id: nested-result-shapes
+    title: Nested STRUCT result shapes and generated reader controls
+    resource: evidence/unnamed-generated-reads-20261203/nested-result-shapes.json
 ---
 
 # Unnamed result fields in generated Spanner readers
@@ -24,3 +27,28 @@ Generating recursive positional decoders would tie decoding to per-query column 
 ## Reproduction
 
 Copy the [six-query configuration](evidence/unnamed-generated-reads-20261203/queries.yaml) into a scratch directory and run the generator built from `8a79b52` with `generate --config <path-to-queries.yaml>`. With a GoogleSQL client, call each generated reader as in `probegen.NestedAnonAll(ctx, client.Single())`. Each query supplies its own rows. The [observations](evidence/unnamed-generated-reads-20261203/observations.json) include the generated file digest and the two positional controls for the nested result.
+
+## Nested STRUCT result shapes
+
+A December 3, 2026 follow-up tested 18 queries covering array subqueries and their controls across managed Spanner GoogleSQL, Spanner Omni 2026.r4-lts.3, and
+Cloud Spanner Emulator 1.5.59. See
+[nested-result-shapes.json](evidence/unnamed-generated-reads-20261203/nested-result-shapes.json).
+Managed Spanner and Omni agreed on all 18 cases. They rejected all 10 queries
+returning a bare `STRUCT` field inside an `ARRAY<STRUCT>` element (including
+across two and three array levels, nullable or quoted child fields, unnamed
+parents or children, non-first output columns, and zero-row results) with
+`Unimplemented: A struct value cannot be returned as a column value`. Both
+accepted all 8 remaining cases, including two- and three-level nested
+`ARRAY<STRUCT>` fields built with `ARRAY(SELECT AS STRUCT ...)` and flattened
+subquery projections. Emulator 1.5.59 accepted all 18 queries. On all three engines, the generated Go reader decoded `xs[0].children[0].leaves[0].id = 1` in the three-level array control.
+
+Additional managed controls confirm that this check tracks the result type
+rather than expression syntax or nullability. An empty typed array of an
+invalid nested `STRUCT` type (`ARRAY<STRUCT<child STRUCT<id INT64>>>[]`) still
+fails with the same struct-column error, whereas the corresponding nested
+`ARRAY<STRUCT>` empty array succeeds. Conversely, structurally valid
+`ARRAY<STRUCT>` types still fail on managed Spanner when produced via
+struct-literal array constructors (`[STRUCT(...)]`) or nullable expressions
+such as `CAST(NULL AS ARRAY<STRUCT<...>>)`. Those expression-level constructor
+and nullability errors are distinct and remain outside
+`unsupported-spanner-result-shape`.

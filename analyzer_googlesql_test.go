@@ -31,6 +31,52 @@ CREATE TABLE Singers (
 	assertField(t, rowType.Fields[2], "Active", spannerpb.TypeCode_BOOL)
 }
 
+// The value-table flag must follow the resolved final result, not the
+// internal column name or the first SELECT in the text.
+func TestAnalyzerResultForStatementValueTable(t *testing.T) {
+	analyzer, err := NewAnalyzerFromDDL("schema.sql", `CREATE TABLE T (Id INT64 NOT NULL, S STRING(MAX)) PRIMARY KEY (Id)`)
+	if err != nil {
+		t.Fatalf("NewAnalyzerFromDDL() error = %v", err)
+	}
+	for _, tc := range []struct {
+		sql        string
+		valueTable bool
+	}{
+		{"SELECT AS VALUE Id FROM T", true},
+		{"SELECT AS VALUE STRUCT(Id AS k, S AS v) FROM T", true},
+		{"SELECT AS STRUCT Id, S FROM T", true},
+		{"(SELECT AS VALUE Id FROM T)", true},
+		{"WITH x AS (SELECT Id FROM T) SELECT AS VALUE Id FROM x", true},
+		{"SELECT AS VALUE Id FROM T UNION ALL SELECT Id FROM T", true},
+		{"SELECT 1 AS n |> SELECT AS VALUE n", true},
+		{"SELECT Id FROM T UNION ALL SELECT AS VALUE Id FROM T", false},
+		{"SELECT AS VALUE 1 |> SELECT 2 AS n", false},
+		{"SELECT 1 AS `$value_column`", false},
+		{"SELECT STRUCT(1 AS x) AS s", false},
+		{"SELECT * FROM (SELECT AS STRUCT 1 AS a, 2 AS b)", false},
+		{"SELECT ARRAY(SELECT AS STRUCT 1 AS x) AS a", false},
+	} {
+		result, err := analyzer.ResultForStatement(tc.sql)
+		if err != nil {
+			t.Fatalf("ResultForStatement(%q) error = %v", tc.sql, err)
+		}
+		if result.ValueTable != tc.valueTable {
+			t.Errorf("ResultForStatement(%q).ValueTable = %v, want %v", tc.sql, result.ValueTable, tc.valueTable)
+		}
+		rowType, err := analyzer.RowTypeForStatement(tc.sql)
+		if err != nil {
+			t.Fatalf("RowTypeForStatement(%q) error = %v", tc.sql, err)
+		}
+		if len(rowType.Fields) != len(result.RowType.Fields) {
+			t.Errorf("ResultForStatement(%q) row type differs from RowTypeForStatement", tc.sql)
+		}
+	}
+	result, err := analyzer.ResultForStatement("UPDATE T SET S = 'x' WHERE TRUE THEN RETURN Id")
+	if err != nil || result.ValueTable {
+		t.Fatalf("DML THEN RETURN: result=%+v err=%v", result, err)
+	}
+}
+
 func TestAnalyzerRowTypeForTableWithoutPrimaryKey(t *testing.T) {
 	const ddl = `
 CREATE TABLE Singers (

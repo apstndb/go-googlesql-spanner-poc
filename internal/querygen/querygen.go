@@ -1573,86 +1573,88 @@ func federatedTypeWarnings(path string, typ *spannerpb.Type) []QueryCodegenPlanW
 	}
 }
 
-func analyzeCodegenQuery(schemas map[string]QueryCodegenSchema, query QueryCodegenQuery, baseDir string) ([]goResultField, []QueryCodegenPlanQueryVariant, error) {
+// analyzeCodegenQuery returns the result fields, optional-parameter variants
+// and whether the top-level Spanner query is a value table.
+func analyzeCodegenQuery(schemas map[string]QueryCodegenSchema, query QueryCodegenQuery, baseDir string) ([]goResultField, []QueryCodegenPlanQueryVariant, bool, error) {
 	if query.Name == "" {
-		return nil, nil, fmt.Errorf("query name is required")
+		return nil, nil, false, fmt.Errorf("query name is required")
 	}
 	schemaName, err := querySourceName(schemas, query)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	schema, ok := schemas[schemaName]
 	if !ok {
-		return nil, nil, fmt.Errorf("query %s: unknown schema %q", query.Name, schemaName)
+		return nil, nil, false, fmt.Errorf("query %s: unknown schema %q", query.Name, schemaName)
 	}
 	ddlPath, ddl, err := readCodegenDDL(schema, baseDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query %s schema %s: %w", query.Name, schemaName, err)
+		return nil, nil, false, fmt.Errorf("query %s schema %s: %w", query.Name, schemaName, err)
 	}
 	switch strings.ToLower(emptyDefault(schema.Dialect, "spanner")) {
 	case "spanner":
 		if queryHasOptionalMarkers(query) {
 			if queryResultMode(query) == "row_count" {
-				return nil, nil, fmt.Errorf("query %s: optional markers are not supported on DML row_count queries yet", query.Name)
+				return nil, nil, false, fmt.Errorf("query %s: optional markers are not supported on DML row_count queries yet", query.Name)
 			}
-			fields, variants, err := analyzeCodegenQuerySpannerVariants(ddlPath, ddl, schema, query, baseDir)
+			fields, variants, valueTable, err := analyzeCodegenQuerySpannerVariants(ddlPath, ddl, schema, query, baseDir)
 			if err != nil {
-				return nil, nil, fmt.Errorf("query %s: %w", query.Name, err)
+				return nil, nil, false, fmt.Errorf("query %s: %w", query.Name, err)
 			}
-			return fields, variants, nil
+			return fields, variants, valueTable, nil
 		}
 		protoPaths := resolveCodegenPaths(baseDir, schema.ProtoDescriptorFiles)
 		analyzer, err := NewAnalyzerFromDDLWithProtoDescriptorFiles(ddlPath, ddl, protoPaths)
 		if err != nil {
-			return nil, nil, fmt.Errorf("query %s: %w", query.Name, err)
+			return nil, nil, false, fmt.Errorf("query %s: %w", query.Name, err)
 		}
 		for _, param := range query.Params {
 			if err := addSpannerQueryParameter(analyzer, query.Name, param); err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
 		}
 		if queryResultMode(query) == "row_count" {
-			return nil, nil, nil
+			return nil, nil, false, nil
 		}
-		rowType, err := analyzer.RowTypeForStatement(query.SQL)
+		result, err := analyzer.ResultForStatement(query.SQL)
 		if err != nil {
-			return nil, nil, fmt.Errorf("query %s: %w", query.Name, err)
+			return nil, nil, false, fmt.Errorf("query %s: %w", query.Name, err)
 		}
-		fields := make([]goResultField, 0, len(rowType.Fields))
-		for _, field := range rowType.Fields {
+		fields := make([]goResultField, 0, len(result.RowType.Fields))
+		for _, field := range result.RowType.Fields {
 			fields = append(fields, goResultFieldFromSpanner(field.Name, field.Type))
 		}
-		return fields, nil, nil
+		return fields, nil, result.ValueTable, nil
 	case "bigquery":
 		if queryHasOptionalMarkers(query) {
-			return nil, nil, fmt.Errorf("query %s: optional markers are not supported on bigquery dialect yet", query.Name)
+			return nil, nil, false, fmt.Errorf("query %s: optional markers are not supported on bigquery dialect yet", query.Name)
 		}
 		analyzer, err := NewBigQueryAnalyzerFromDDL(ddlPath, ddl)
 		if err != nil {
-			return nil, nil, fmt.Errorf("query %s: %w", query.Name, err)
+			return nil, nil, false, fmt.Errorf("query %s: %w", query.Name, err)
 		}
 		if _, err := addCodegenSpannerExternalDatasets(analyzer, schemas, schema, baseDir); err != nil {
-			return nil, nil, fmt.Errorf("query %s: %w", query.Name, err)
+			return nil, nil, false, fmt.Errorf("query %s: %w", query.Name, err)
 		}
 		externalAnalyzers, err := buildCodegenExternalAnalyzers(schemas, schema, baseDir)
 		if err != nil {
-			return nil, nil, fmt.Errorf("query %s: %w", query.Name, err)
+			return nil, nil, false, fmt.Errorf("query %s: %w", query.Name, err)
 		}
 		if err := addBigQueryScopedQueryParams(analyzer, externalAnalyzers, query); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		analyzer.SetExternalQueryAnalyzers(externalAnalyzers)
 		tableSchema, err := analyzer.TableSchemaForStatement(query.SQL)
 		if err != nil {
-			return nil, nil, fmt.Errorf("query %s: %w", query.Name, err)
+			return nil, nil, false, fmt.Errorf("query %s: %w", query.Name, err)
 		}
 		fields := make([]goResultField, 0, len(tableSchema.Fields))
 		for _, field := range tableSchema.Fields {
 			fields = append(fields, goResultFieldFromBigQuery(field))
 		}
-		return fields, nil, nil
+		return fields, nil, false, nil
 	default:
-		return nil, nil, fmt.Errorf("query %s: unsupported schema dialect %q", query.Name, schema.Dialect)
+		return nil, nil, false, fmt.Errorf("query %s: unsupported schema dialect %q", query.Name, schema.Dialect)
 	}
 }
 

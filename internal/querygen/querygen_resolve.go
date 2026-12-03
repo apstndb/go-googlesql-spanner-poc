@@ -23,14 +23,22 @@ type resolvedCodegenQuery struct {
 	fields   []goResultField
 	variants []QueryCodegenPlanQueryVariant
 	spec     resolvedQuerySpec
+	// valueTable reports a top-level Spanner value table, taken from the
+	// resolved statement rather than from its internal column name.
+	valueTable bool
 }
 
+// spannerDecoderIssue reports a generated typed Spanner reader that cannot
+// work. Unsupported result shapes come first, because no alias fixes them.
 // Spanner omits dollar-prefixed output names from result metadata, even
 // when they come from a quoted SQL alias. The Go client's ToStruct also
 // matches fields by name inside ARRAY<STRUCT>.
 func (q resolvedCodegenQuery) spannerDecoderIssue() *QueryCodegenPlanWarning {
 	if !q.spec.isSpannerStructRead() {
 		return nil
+	}
+	if issue := q.spannerResultShapeIssue(); issue != nil {
+		return issue
 	}
 	path := unnamedResultField(q.fields, "")
 	if path == "" {
@@ -40,6 +48,78 @@ func (q resolvedCodegenQuery) spannerDecoderIssue() *QueryCodegenPlanWarning {
 		Rule: "unnamed-spanner-result-field", Severity: "error",
 		Message: fmt.Sprintf("Spanner result field %s has no decodable name; add an AS alias that does not start with $", path),
 	}
+}
+
+// spannerResultShapeIssue reports top-level result shapes that Spanner
+// rejects at query time: value tables (SELECT AS VALUE or SELECT AS STRUCT as
+// the final result), STRUCT-typed columns, and bare STRUCT fields of ARRAY<STRUCT>
+// elements. ARRAY<STRUCT> columns, nested ARRAY<STRUCT> fields and
+// value tables nested in a subquery remain allowed.
+func (q resolvedCodegenQuery) spannerResultShapeIssue() *QueryCodegenPlanWarning {
+	if q.valueTable {
+		// A value table has one column. Renaming a STRUCT value still returns
+		// a STRUCT column, so STRUCT values need their fields flattened.
+		advice := "remove AS VALUE and select the value as a named column, for example SELECT expr AS name"
+		if len(q.fields) == 1 && q.fields[0].Kind == "STRUCT" && !q.fields[0].Repeated {
+			advice = "flatten the STRUCT fields into named columns, for example SELECT v.a AS a, v.b AS b FROM (SELECT AS STRUCT ...) AS v"
+		}
+		return &QueryCodegenPlanWarning{
+			Rule: "unsupported-spanner-result-shape", Severity: "error",
+			Message: "Spanner does not return a top-level value table (SELECT AS VALUE or SELECT AS STRUCT); " + advice,
+		}
+	}
+	for i, f := range q.fields {
+		if f.Kind != "STRUCT" {
+			continue
+		}
+		column := resultShapeFieldName(f.Name, i, true)
+		if !f.Repeated {
+			return &QueryCodegenPlanWarning{
+				Rule: "unsupported-spanner-result-shape", Severity: "error",
+				Message: fmt.Sprintf("Spanner cannot return STRUCT result column %s; select its fields as separate named columns, or return ARRAY(SELECT AS STRUCT ...)", column),
+			}
+		}
+		if path := bareStructInArrayElement(f.Fields, column+"[]."); path != "" {
+			return &QueryCodegenPlanWarning{
+				Rule: "unsupported-spanner-result-shape", Severity: "error",
+				Message: fmt.Sprintf("Spanner cannot return STRUCT field %s directly inside an ARRAY<STRUCT> element; select its fields as separate named element fields, or make it ARRAY(SELECT AS STRUCT ...)", path),
+			}
+		}
+	}
+	return nil
+}
+
+// bareStructInArrayElement returns the first field of an ARRAY<STRUCT>
+// element that is itself a non-repeated STRUCT. A nested ARRAY<STRUCT> field
+// is allowed, so its element fields are checked in turn.
+func bareStructInArrayElement(fields []goResultField, prefix string) string {
+	for i, f := range fields {
+		if f.Kind != "STRUCT" {
+			continue
+		}
+		path := prefix + resultShapeFieldName(f.Name, i, false)
+		if !f.Repeated {
+			return path
+		}
+		if nested := bareStructInArrayElement(f.Fields, path+"[]."); nested != "" {
+			return nested
+		}
+	}
+	return ""
+}
+
+// resultShapeFieldName names a field in a shape diagnostic, using its
+// 1-based ordinal when Spanner would return it without a name. A name that
+// contains path punctuation is quoted, so a field literally named
+// "child.with.dot" or "#1" cannot be read as a path or as an ordinal.
+func resultShapeFieldName(name string, index int, topLevel bool) string {
+	if unnamedSpannerResultName(name, topLevel) {
+		return fmt.Sprintf("#%d", index+1)
+	}
+	if strings.ContainsAny(name, ".[]#`") {
+		return quoteGoogleSQLIdent(name)
+	}
+	return name
 }
 
 func unnamedResultField(fields []goResultField, prefix string) string {
@@ -106,7 +186,7 @@ func resolveQueryCodegen(config QueryCodegenConfig, baseDir string) (*resolvedCo
 		if err := validateQueryCodegenParams(query); err != nil {
 			return nil, err
 		}
-		fields, variants, err := analyzeCodegenQuery(schemas, query, baseDir)
+		fields, variants, valueTable, err := analyzeCodegenQuery(schemas, query, baseDir)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +202,7 @@ func resolveQueryCodegen(config QueryCodegenConfig, baseDir string) (*resolvedCo
 		if err := validateUniqueQueryResultFieldNamesAtPath(fields, "", spec.isSpannerStructRead()); err != nil {
 			return nil, fmt.Errorf("query %s: %w", query.Name, err)
 		}
-		item := resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec}
+		item := resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec, valueTable: valueTable}
 		merged, err := mergeGoResultFields(structs[structName], fields)
 		if err != nil {
 			if issue := item.spannerDecoderIssue(); issue != nil {

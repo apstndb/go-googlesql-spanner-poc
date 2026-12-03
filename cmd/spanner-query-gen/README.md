@@ -653,6 +653,37 @@ Spanner drops top-level names beginning with `$` from result metadata.
 `vet`, `generate`, and `check` identify the unnamed field by position. This error cannot be suppressed or downgraded.
 `plan-report` can still inspect the SQL. [Runtime examples](../../knowledge/research/runtime-verification/unnamed-generated-reads-20261203.md).
 
+The same typed Spanner readers (`many`, `one`, and `maybe_one`) also reject
+top-level result shapes that managed Spanner does not return. They report
+`unsupported-spanner-result-shape` before `unnamed-spanner-result-field`. Like
+the unnamed-field error, it fails `vet`, `generate`, and `check` and cannot be
+suppressed or downgraded. An alias cannot fix a top-level `STRUCT` column.
+Project its fields as separate named columns, such as `s.x AS x`, or return
+`ARRAY(SELECT AS STRUCT ...)`. A query whose final resolved result is a value
+table must select named columns instead. This includes a top-level
+`SELECT AS VALUE` or `SELECT AS STRUCT`, a set operation whose first branch is
+a value table, and a pipe that ends in `SELECT AS VALUE`. Use
+`SELECT expr AS name` for a scalar. For a struct, flatten the fields, for
+example `SELECT v.a AS a FROM (SELECT AS STRUCT ...) AS v`. Value tables
+remain allowed inside subqueries, in later set-operation branches and in
+non-final pipe stages. The check follows managed Spanner and Omni; the
+Emulator accepts top-level scalar value tables. Raw `spanner-analyzer`,
+BigQuery, `row_set` DML iterators and `plan-report` are unchanged.
+`plan-report` still plans the config and records Spanner's own errors for each
+target.
+
+`unsupported-spanner-result-shape` also rejects any bare `STRUCT` field inside
+an `ARRAY<STRUCT>` result across additional array levels, even when the array
+is empty, whereas nested `ARRAY<STRUCT>` fields built with
+`ARRAY(SELECT AS STRUCT ...)` (for example
+`ARRAY(SELECT AS STRUCT ARRAY(SELECT AS STRUCT 1 AS id) AS children)`) remain
+allowed. As with top-level scalar value tables, this matches managed Spanner
+and Omni, while the Emulator accepts those nested `STRUCT` subquery shapes.
+Expression-level failures on structurally valid `ARRAY<STRUCT>` types, such as
+struct-literal array constructors (`[STRUCT(...)]`) or nullable expressions
+like `CAST(NULL AS ARRAY<STRUCT<...>>)`, are distinct and remain outside this
+type check.
+
 Use `queries[].params` when the analyzer needs explicit parameter types, such
 as ambiguous parameters, ARRAY/STRUCT parameters, or separated BigQuery outer
 and Spanner inner SQL scopes. `params` is analyzer type input, not generated
