@@ -149,14 +149,23 @@ func unnamedSpannerResultName(name string, topLevel bool) bool {
 	return name == "" || (topLevel && strings.HasPrefix(name, "$"))
 }
 
+type resolutionMode int
+
+const (
+	resolveStrict resolutionMode = iota
+	collectGenerationErrors
+	collectPlanningErrors
+)
+
 // resolveQueryCodegen owns input validation, SQL analysis, DTO merging, write
 // planning and package namespace validation for both public entry points.
 // Audit-only catalog metadata and warnings remain in the plan projection.
 func resolveQueryCodegen(config QueryCodegenConfig, baseDir string) (*resolvedCodegen, error) {
-	return resolveGeneration(config, baseDir, false)
+	return resolveGeneration(config, baseDir, resolveStrict)
 }
 
-func resolveGeneration(config QueryCodegenConfig, baseDir string, keepGoing bool) (*resolvedCodegen, error) {
+func resolveGeneration(config QueryCodegenConfig, baseDir string, mode resolutionMode) (*resolvedCodegen, error) {
+	keepGoing := mode != resolveStrict
 	if len(config.Queries) == 0 && len(config.Writes) == 0 {
 		return nil, fmt.Errorf("no queries or writes configured")
 	}
@@ -203,7 +212,7 @@ func resolveGeneration(config QueryCodegenConfig, baseDir string, keepGoing bool
 		}
 		item, err := resolveGenerationQuery(schemas, baseDir, query, i)
 		if err == nil {
-			err = r.acceptQuery(item, keepGoing)
+			err = r.acceptQuery(item, mode)
 		}
 		if err != nil {
 			if !keepGoing {
@@ -280,9 +289,9 @@ func (r *resolvedCodegen) validateNamespace() error {
 
 // When collecting errors, a rejected target must not claim DTO fields or
 // generated identifiers that would mask errors in later targets.
-func (r *resolvedCodegen) acceptQuery(item resolvedCodegenQuery, keepGoing bool) error {
+func (r *resolvedCodegen) acceptQuery(item resolvedCodegenQuery, mode resolutionMode) error {
 	candidate := *r
-	if keepGoing {
+	if mode == collectGenerationErrors {
 		if issue := item.spannerDecoderIssue(); issue != nil {
 			return fmt.Errorf("query %s: %s", item.query.Name, issue.Message)
 		}
@@ -291,6 +300,8 @@ func (r *resolvedCodegen) acceptQuery(item resolvedCodegenQuery, keepGoing bool)
 				return fmt.Errorf("query %s: %w", item.query.Name, err)
 			}
 		}
+	}
+	if mode != resolveStrict {
 		candidate.structs = maps.Clone(r.structs)
 	}
 	name := item.spec.ResultStruct
@@ -304,7 +315,7 @@ func (r *resolvedCodegen) acceptQuery(item resolvedCodegenQuery, keepGoing bool)
 	candidate.structs[name] = merged
 	candidate.queries = append(candidate.queries, item)
 	candidate.querySpecs = append(candidate.querySpecs, item.spec)
-	if keepGoing {
+	if mode != resolveStrict {
 		if err := candidate.validateNamespace(); err != nil {
 			return err
 		}

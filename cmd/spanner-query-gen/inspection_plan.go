@@ -64,7 +64,7 @@ func buildInspectionPlan(config querygen.QueryCodegenConfig, baseDir string) ins
 	partial.Queries = queries
 	partial.Package, partial.Out, partial.Client = config.Package, config.Out, config.Client
 	if len(valid.Queries)+len(valid.Writes) > 0 {
-		resolved, resolveErr := querygen.BuildQueryCodegenPlan(valid, baseDir)
+		resolved, resolveErr := querygen.BuildQueryCodegenPlanKeepGoing(valid, baseDir)
 		if resolveErr == nil {
 			j := 0
 			for i := range queries {
@@ -79,8 +79,14 @@ func buildInspectionPlan(config querygen.QueryCodegenConfig, baseDir string) ins
 			// Cross-target namespace/DTO conflicts and independent catalog
 			// failures remain unsuppressible plan errors. Partial target data
 			// must never make a globally invalid generation plan look valid.
-			result.Errors = append(result.Errors, vetDiagnosticFromError(resolveErr))
-			causes = append(causes, resolveErr)
+			groupErrors := []error{resolveErr}
+			if joined, ok := resolveErr.(interface{ Unwrap() []error }); ok {
+				groupErrors = joined.Unwrap()
+			}
+			for _, conflict := range groupErrors {
+				result.Errors = append(result.Errors, vetDiagnosticFromError(conflict))
+				causes = append(causes, conflict)
+			}
 		}
 	} else if len(result.Errors) == 0 {
 		result.Errors = append(result.Errors, vetDiagnosticFromError(err))

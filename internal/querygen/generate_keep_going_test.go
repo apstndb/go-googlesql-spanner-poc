@@ -35,6 +35,21 @@ func TestKeepGoingAlsoReportsWritesAndSharedStructConflicts(t *testing.T) {
 		}
 		after = pos
 	}
+	_, planErr := BuildQueryCodegenPlanKeepGoing(config, dir)
+	joined, ok := planErr.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("want separate planning errors, got %v", planErr)
+	}
+	failures := joined.Unwrap()
+	wantTargets := []string{"MissingColA", "MissingColB", "Shared", "AnotherRow", "BadWrite"}
+	if len(failures) != len(wantTargets) {
+		t.Fatalf("want planning errors only: %v", failures)
+	}
+	for i, target := range wantTargets {
+		if !strings.Contains(failures[i].Error(), target) {
+			t.Fatalf("planning error %d: got %v, want %s", i, failures[i], target)
+		}
+	}
 }
 
 func TestKeepGoingRejectsTargetWithoutClaimingSharedDTO(t *testing.T) {
@@ -54,9 +69,15 @@ func TestKeepGoingRejectsTargetWithoutClaimingSharedDTO(t *testing.T) {
 				{Name: "W2", Catalog: "app", Table: "U", Operation: "delete", InputStruct: "NewIn", Methods: []string{"dml"}},
 			}
 		}
-		code, err := GenerateQueryCodeKeepGoing(cfg, dir)
-		if code != "" || err == nil || !strings.Contains(err.Error(), "emitted by both") || strings.Contains(err.Error(), "conflicting types") {
-			t.Fatalf("%s: %q, %v", scope, code, err)
+		code, generationErr := GenerateQueryCodeKeepGoing(cfg, dir)
+		plan, planningErr := BuildQueryCodegenPlanKeepGoing(cfg, dir)
+		if code != "" || plan != nil {
+			t.Fatalf("%s: rejected target produced code or a complete plan", scope)
+		}
+		for _, err := range []error{generationErr, planningErr} {
+			if err == nil || !strings.Contains(err.Error(), "emitted by both") || strings.Contains(err.Error(), "conflicting types") {
+				t.Fatalf("%s: %v", scope, err)
+			}
 		}
 	}
 }
