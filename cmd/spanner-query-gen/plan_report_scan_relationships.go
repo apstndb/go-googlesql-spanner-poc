@@ -159,6 +159,8 @@ func (l *scanLineage) primaryKeySource(path *planReportAccessPath) (int32, bool)
 	if input == nil {
 		return 0, false
 	}
+	// The supported routes follow one input chain. Keep the scan identity as
+	// part of the proof if future routes can choose between producers.
 	var source int32
 	seenKeys := map[int64]bool{}
 	for _, predicate := range path.SeekKeyPredicates {
@@ -281,11 +283,6 @@ func (l *scanLineage) traceOutput(node *spannerpb.PlanNode, slot string) (*planR
 		}
 		input, mapped := l.relationalInputs(node)
 		switch node.GetDisplayName() {
-		case "Cross Apply", "Distributed Cross Apply":
-			if link == nil || link.GetType() != "Map" {
-				return nil, ""
-			}
-			input = mapped
 		case "Create Batch", "DataBlockToRow", "DataBlockToRowAdapter":
 			// Both batch conversions declare the slots they publish.
 			if link == nil || link.GetType() != "" || mapped != nil {

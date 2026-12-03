@@ -18,10 +18,11 @@ var scanRelationshipTargets = []plancontract.ScanTarget{
 	{Name: "Owners", Kind: "table", BaseTable: "Owners", KeyColumns: []string{"Tenant", "Id"}},
 }
 
-func TestPlanReportPrimaryKeySource(t *testing.T) {
+func loadPlanReportPrimaryKeyFixture(t *testing.T) *spannerpb.QueryPlan {
+	t.Helper()
 	// Spanner Omni 2026.r6, optimizer 9, using scanRelationshipDDL and the
 	// Direct query in TestIntegrationPlanReportScanRelationshipsOnOmni.
-	data, err := os.ReadFile("testdata/plan_fixtures/omni_index_back_join_r6.json")
+	data, err := os.ReadFile("testdata/scan_relationships/omni_index_back_join_r6.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +30,25 @@ func TestPlanReportPrimaryKeySource(t *testing.T) {
 	if err := protojson.Unmarshal(data, baseline); err != nil {
 		t.Fatal(err)
 	}
+	return baseline
+}
+
+func planReportPrimaryKeyFixturePath(t *testing.T, plan *spannerpb.QueryPlan, targets []plancontract.ScanTarget) planReportAccessPath {
+	t.Helper()
+	paths := planReportAccessPaths(plan, targets)
+	annotateScanRelationships("SELECT Payload FROM Records@{FORCE_INDEX=RecordsByTag} WHERE Tag=@tag", plan, paths)
+	i := slices.IndexFunc(paths, func(p planReportAccessPath) bool { return p.ScanIndex == 31 })
+	if i < 0 {
+		t.Fatal("base scan missing")
+	}
+	return paths[i]
+}
+
+func TestPlanReportPrimaryKeySource(t *testing.T) {
+	baseline := loadPlanReportPrimaryKeyFixture(t)
+	targets := append(slices.Clone(scanRelationshipTargets), plancontract.ScanTarget{
+		Name: "OwnersByTag", Kind: "secondary_index", BaseTable: "Owners", KeyColumns: []string{"Tag"},
+	})
 	for _, tc := range []struct {
 		name string
 		edit func([]*spannerpb.PlanNode)
@@ -49,6 +69,9 @@ func TestPlanReportPrimaryKeySource(t *testing.T) {
 		{"different batch", func(nodes []*spannerpb.PlanNode) {
 			nodes[24].Metadata.Fields["scan_target"] = structpb.NewStringValue("$v99")
 		}, false},
+		{"batch without distributed owner", func(nodes []*spannerpb.PlanNode) {
+			nodes[1].DisplayName = "Cross Apply"
+		}, false},
 		{"unpublished adapter slot", func(nodes []*spannerpb.PlanNode) {
 			nodes[41].ShortRepresentation.Description = "$batched_Records_key_Id"
 			nodes[39].ShortRepresentation.Description = "($Records_key_Id' = $batched_Records_key_Id)"
@@ -61,12 +84,18 @@ func TestPlanReportPrimaryKeySource(t *testing.T) {
 		{"opaque producer", func(nodes []*spannerpb.PlanNode) {
 			nodes[18].DisplayName = "Function"
 		}, false},
+		{"opaque relational wrapper", func(nodes []*spannerpb.PlanNode) {
+			nodes[3].DisplayName = "Aggregate"
+		}, false},
 		{"dangling output", func(nodes []*spannerpb.PlanNode) {
 			nodes[2].ChildLinks[1].ChildIndex = 999
 		}, false},
 		{"same columns from unrelated scan", func(nodes []*spannerpb.PlanNode) {
 			nodes[6].Metadata.Fields["scan_target"] = structpb.NewStringValue("Owners")
 			nodes[6].Metadata.Fields["scan_type"] = structpb.NewStringValue("TableScan")
+		}, false},
+		{"same columns from unrelated index", func(nodes []*spannerpb.PlanNode) {
+			nodes[6].Metadata.Fields["scan_target"] = structpb.NewStringValue("OwnersByTag")
 		}, false},
 		{"constant key component", func(nodes []*spannerpb.PlanNode) {
 			nodes[41].DisplayName = "Constant"
@@ -81,13 +110,7 @@ func TestPlanReportPrimaryKeySource(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(plan.PlanNodes)
 			}
-			paths := planReportAccessPaths(plan, scanRelationshipTargets)
-			annotateScanRelationships("SELECT Payload FROM Records@{FORCE_INDEX=RecordsByTag} WHERE Tag=@tag", plan, paths)
-			i := slices.IndexFunc(paths, func(p planReportAccessPath) bool { return p.ScanIndex == 31 })
-			if i < 0 {
-				t.Fatal("base scan missing")
-			}
-			p := paths[i]
+			p := planReportPrimaryKeyFixturePath(t, plan, targets)
 			if p.LeadingEqualityPrefix == nil || *p.LeadingEqualityPrefix != 2 {
 				t.Fatalf("fixture must retain its complete primary-key equality seek: %+v", p)
 			}
@@ -100,6 +123,74 @@ func TestPlanReportPrimaryKeySource(t *testing.T) {
 			if p.RelationshipHint != "index_back_join_candidate" || p.PhysicalSourceIndexScan == nil || *p.PhysicalSourceIndexScan != 6 ||
 				p.SourceIndexScan == nil || *p.SourceIndexScan != 6 {
 				t.Fatalf("scan relationship = %+v", p)
+			}
+		})
+	}
+}
+
+func TestPlanReportPrimaryKeySourceRejectsMixedInput(t *testing.T) {
+	plan := loadPlanReportPrimaryKeyFixture(t)
+	nodes := plan.PlanNodes
+	// Model separate index occurrences that supply one key column each.
+	// The outer Create Batch still has outputs for both, but the two inputs
+	// under it do not form a single pass-through producer chain.
+	secondIndex := proto.CloneOf(nodes[6])
+	secondIndex.Index = int32(len(nodes))
+	secondIndex.ChildLinks = slices.Delete(secondIndex.ChildLinks, 2, 3)
+	nodes[6].ChildLinks = slices.Delete(nodes[6].ChildLinks, 1, 2)
+	plan.PlanNodes = append(nodes, secondIndex)
+	nodes[3].DisplayName = "Cross Apply"
+	nodes[3].ChildLinks = append(nodes[3].ChildLinks,
+		&spannerpb.PlanNode_ChildLink{ChildIndex: secondIndex.Index, Type: "Map"},
+		&spannerpb.PlanNode_ChildLink{ChildIndex: 19, Type: "Map", Variable: "Records_key_Tenant"},
+	)
+	path := planReportPrimaryKeyFixturePath(t, plan, scanRelationshipTargets)
+	if path.LeadingEqualityPrefix == nil || *path.LeadingEqualityPrefix != 2 {
+		t.Fatalf("fixture must retain both key equalities: %+v", path)
+	}
+	if path.PhysicalSourceIndexScan != nil || path.SourceIndexScan != nil || path.RelationshipHint != "" {
+		t.Fatalf("mixed sources published for scan %d", path.ScanIndex)
+	}
+}
+
+func TestPlanReportPrimaryKeySourceRequiresCompleteEqualitySeek(t *testing.T) {
+	baseline := loadPlanReportPrimaryKeyFixture(t)
+	for _, tc := range []struct {
+		name       string
+		edit       func(*spannerpb.QueryPlan)
+		wantPrefix int64 // -1 represents an unclassified prefix.
+	}{
+		{"partial key", func(plan *spannerpb.QueryPlan) {
+			plan.PlanNodes[31].ChildLinks[3].ChildIndex = 36
+		}, 1},
+		{"range only", func(plan *spannerpb.QueryPlan) {
+			nodes := plan.PlanNodes
+			nodes[31].ChildLinks[3].ChildIndex = 36
+			nodes[36].ShortRepresentation.Description = "($Records_key_Tenant' > $batched_Records_key_Tenant')"
+		}, 0},
+		{"unclassified additional conjunct", func(plan *spannerpb.QueryPlan) {
+			nodes := plan.PlanNodes
+			guard := proto.CloneOf(nodes[38])
+			guard.Index = int32(len(nodes))
+			guard.ShortRepresentation.Description = "$unresolved_guard"
+			plan.PlanNodes = append(nodes, guard)
+			nodes[31].ChildLinks = append(nodes[31].ChildLinks,
+				&spannerpb.PlanNode_ChildLink{ChildIndex: guard.Index, Type: "Seek Condition"})
+		}, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := proto.CloneOf(baseline)
+			tc.edit(plan)
+			path := planReportPrimaryKeyFixturePath(t, plan, scanRelationshipTargets)
+			gotPrefix := int64(-1)
+			if path.LeadingEqualityPrefix != nil {
+				gotPrefix = *path.LeadingEqualityPrefix
+			}
+			if gotPrefix != tc.wantPrefix {
+				t.Fatalf("fixture prefix = %d, want %d", gotPrefix, tc.wantPrefix)
+			}
+			if path.PhysicalSourceIndexScan != nil || path.SourceIndexScan != nil || path.RelationshipHint != "" {
+				t.Fatalf("unproven relationship published for scan %d", path.ScanIndex)
 			}
 		})
 	}
