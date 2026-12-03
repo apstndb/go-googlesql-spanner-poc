@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/apstndb/spanalyzer/internal/querygen"
+	"io"
 	"strings"
 	"testing"
 
@@ -66,6 +68,7 @@ func TestComparisonSchemaQualifiedAndImplicitPath(t *testing.T) {
 		want []string
 	}{
 		{"SELECT 1 FROM Tracks AS music ORDER BY (SELECT COUNT(*) FROM music.Kids)", []string{"Tracks"}},
+		{"SELECT 1 FROM Tracks AS music JOIN (SELECT Id FROM music.Tracks) AS d ON TRUE", []string{"Tracks", "music.Tracks"}},
 		{"SELECT 1 FROM music.Tracks AS music", []string{"music.Tracks"}},
 		{"SELECT 1 FROM Tracks AS music JOIN music.Kids AS k ON TRUE", []string{"Tracks"}},
 		{"SELECT (SELECT COUNT(*) FROM music.Kids) FROM Tracks AS music", []string{"Tracks"}},
@@ -86,6 +89,23 @@ func TestComparisonSchemaQualifiedAndImplicitPath(t *testing.T) {
 			if tables[i].name != name {
 				t.Errorf("%s: got %s, want %s", tc.sql, tables[i].name, name)
 			}
+		}
+	}
+}
+
+func TestIndexOccurrenceRequiresPositiveValueAndComparison(t *testing.T) {
+	for _, args := range [][]string{{"--index-occurrence", "1"}, {"--index-compare", "Q", "--index-occurrence", "0"}, {"--index-compare", "Q", "--index-occurrence", "-1"}} {
+		if err := runPlanReport(args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "--index-occurrence requires") {
+			t.Fatalf("args %v: %v", args, err)
+		}
+	}
+}
+func TestSeekComparisonRequiresReadResult(t *testing.T) {
+	config, _, _ := feedbackReportFixture(t)
+	for _, shape := range []string{"row_count", "row_set"} {
+		plan := &querygen.QueryCodegenPlan{Queries: []querygen.QueryCodegenPlanQuery{{Name: "Q", Catalog: "good", Kind: "sql", Result: shape, SQL: "SELECT Id FROM T@{FORCE_INDEX=_BASE_TABLE}"}}}
+		if _, err := prepareSeekComparison(config, plan, "Q", []int{1}); err == nil || !strings.Contains(err.Error(), "direct Spanner GoogleSQL SELECT") {
+			t.Fatalf("result %s: %v", shape, err)
 		}
 	}
 }

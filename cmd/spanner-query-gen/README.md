@@ -531,6 +531,8 @@ go run ./cmd/spanner-query-gen plan-report \
   --config querygen.yaml --index-compare ListOrders --optimizer-version 9
 ```
 
+Pipe queries, `FOR UPDATE`, nested DML, and `INSERT` are outside the supported comparison shapes.
+
 When a statement contains a single physical table occurrence, `--index-compare QueryName` selects it automatically. If more than one physical table occurrence matches, `--index-compare` fails by default instead of guessing:
 
 - Pass `--index-table NAME_OR_ALIAS` to filter matched physical table occurrences by SQL alias or physical table name.

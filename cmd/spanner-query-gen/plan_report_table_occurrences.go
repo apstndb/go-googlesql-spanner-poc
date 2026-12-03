@@ -44,6 +44,28 @@ func comparisonOccurrences(statement ast.Statement) ([]comparisonTable, error) {
 	}
 	var scopeErr error
 	var walk func(ast.Node, map[string]bool, map[string]bool)
+	// FROM subqueries can reference enclosing query blocks, but only array
+	// paths and expressions can also reference earlier inputs of this JOIN.
+	var walkFrom func(ast.TableExpr, map[string]bool, map[string]bool, map[string]bool)
+	walkFrom = func(expr ast.TableExpr, ctes, outer, preceding map[string]bool) {
+		switch n := expr.(type) {
+		case *ast.Join:
+			walkFrom(n.Left, ctes, outer, preceding)
+			local := maps.Clone(preceding)
+			collectRangeNames(n.Left, local)
+			walkFrom(n.Right, ctes, outer, local)
+			if n.Cond != nil {
+				collectRangeNames(n.Right, local)
+				walk(n.Cond, ctes, local)
+			}
+		case *ast.ParenTableExpr:
+			walkFrom(n.Source, ctes, outer, preceding)
+		case *ast.SubQueryTableExpr:
+			walk(n.Query, ctes, outer)
+		default:
+			walk(expr, ctes, preceding)
+		}
+	}
 	walk = func(root ast.Node, ctes, ranges map[string]bool) {
 		ast.Inspect(root, func(node ast.Node) bool {
 			switch n := node.(type) {
@@ -76,7 +98,7 @@ func comparisonOccurrences(statement ast.Statement) ([]comparisonTable, error) {
 				return false
 			case *ast.Select:
 				if n.From != nil {
-					walk(n.From.Source, ctes, ranges)
+					walkFrom(n.From.Source, ctes, ranges, ranges)
 					local := maps.Clone(ranges)
 					collectRangeNames(n.From.Source, local)
 					body := *n
@@ -84,16 +106,6 @@ func comparisonOccurrences(statement ast.Statement) ([]comparisonTable, error) {
 					walk(&body, ctes, local)
 					return false
 				}
-			case *ast.Join:
-				walk(n.Left, ctes, ranges)
-				local := maps.Clone(ranges)
-				collectRangeNames(n.Left, local)
-				walk(n.Right, ctes, local)
-				if n.Cond != nil {
-					collectRangeNames(n.Right, local)
-					walk(n.Cond, ctes, local)
-				}
-				return false
 			case *ast.TableName:
 				if !ctes[strings.ToLower(n.Table.Name)] {
 					add(n.Pos(), n.Table.Name, n.Table.Name, n.As, &n.Hint)
