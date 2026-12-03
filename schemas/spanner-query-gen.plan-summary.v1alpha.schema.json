@@ -109,6 +109,11 @@
             "null"
           ]
         },
+        "physical_source_index_scan": {
+          "description": "Same-table secondary-index scan supplying all primary-key equality operands.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "range_seekable_key_size": {
           "minimum": 1,
           "type": [

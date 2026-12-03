@@ -24,7 +24,7 @@ func TestSpannerReadResultNames(t *testing.T) {
 		{"embedded dollar", "spanner", "many", "SELECT 1 AS `pre$mid`", ""},
 		{"declared struct field", "spanner", "many", "SELECT ARRAY(SELECT AS VALUE CAST(STRUCT(1 AS a) AS STRUCT<`$custom` INT64>)) AS kids", ""},
 		{"two unnamed elements", "spanner", "one", "SELECT ARRAY(SELECT AS STRUCT 1, 2) AS kids", "kids[].#1"},
-		{"deeper nesting", "spanner", "one", "SELECT ARRAY(SELECT AS STRUCT STRUCT(1 AS a, 2) AS s) AS kids", "kids[].s.#2"},
+		{"deeper nesting", "spanner", "one", "SELECT ARRAY(SELECT AS STRUCT ARRAY(SELECT AS STRUCT 1 AS a, 2) AS sub) AS kids", "kids[].sub[].#2"},
 		{"aggregate", "spanner", "many", "SELECT COUNT(*) FROM T", "#1"},
 		{"star", "spanner", "many", "SELECT * FROM T", ""},
 		{"iterator DML", "spanner", "row_set", "UPDATE T SET S='x' WHERE TRUE THEN RETURN Id + 1", ""},

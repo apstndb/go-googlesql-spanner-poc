@@ -67,6 +67,43 @@ func (a *Analyzer) RowTypeForStatement(sql string) (*spannerpb.StructType, error
 	return RowTypeFromAnalyzerOutput(out, a.catalog)
 }
 
+// StatementResult is the analyzed result of one statement.
+type StatementResult struct {
+	// RowType is the result row type, as returned by RowTypeForStatement.
+	RowType *spannerpb.StructType
+	// ValueTable reports that the top-level query produces a value table,
+	// such as SELECT AS VALUE or SELECT AS STRUCT. This includes a WITH query
+	// or set operation whose result is one. RowType then has one column with
+	// a GoogleSQL internal name. The flag comes from the resolved statement,
+	// not from that name. Spanner does not accept top-level value tables.
+	ValueTable bool
+}
+
+// ResultForStatement analyzes a statement once and returns its row type and
+// top-level result shape. Callers that only need the row type can use
+// RowTypeForStatement.
+func (a *Analyzer) ResultForStatement(sql string) (*StatementResult, error) {
+	out, err := a.helper.AnalyzeStatement(sql)
+	if err != nil {
+		return nil, err
+	}
+	rowType, err := RowTypeFromAnalyzerOutput(out, a.catalog)
+	if err != nil {
+		return nil, err
+	}
+	stmt, err := out.ResolvedStatement()
+	if err != nil {
+		return nil, err
+	}
+	result := &StatementResult{RowType: rowType}
+	if query, ok := stmt.(*googlesql.ResolvedQueryStmt); ok {
+		if result.ValueTable, err = query.IsValueTable(); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
 func (a *Analyzer) RowTypeForExpression(sql string) (*spannerpb.StructType, error) {
 	typ, err := a.TypeForExpression(sql)
 	if err != nil {

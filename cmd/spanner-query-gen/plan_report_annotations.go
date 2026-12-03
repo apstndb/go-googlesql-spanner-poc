@@ -19,6 +19,7 @@ type planReportAccessPath struct {
 	plancontract.AccessPath `yaml:",inline"`
 	RelationshipHint        string   `json:"relationship_hint,omitempty" yaml:"relationship_hint,omitempty"`
 	SourceIndexScan         *int32   `json:"source_index_scan,omitempty" yaml:"source_index_scan,omitempty"`
+	PhysicalSourceIndexScan *int32   `json:"physical_source_index_scan,omitempty" yaml:"physical_source_index_scan,omitempty"`
 	EffectiveKeyColumns     []string `json:"effective_key_columns" yaml:"effective_key_columns"`
 	EffectiveKeyCount       *int64   `json:"effective_key_count" yaml:"effective_key_count"`
 	// The report projection decorates these four fields. The embedded
