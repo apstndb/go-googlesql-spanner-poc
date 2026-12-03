@@ -1,7 +1,7 @@
 ---
 type: Research Note
 title: Unnamed result fields in generated Spanner readers
-description: Compare generated Go reads and positional controls for unnamed scalar, nested and set-operation fields on managed Spanner and Emulator.
+description: Compare generated Go reads and positional controls for unnamed scalar, nested and set-operation fields on managed Spanner, Emulator and Omni.
 tags: [spanner-query-gen, runtime-verification, result-decoding]
 status: draft
 sources:
@@ -15,7 +15,7 @@ sources:
 
 # Unnamed result fields in generated Spanner readers
 
-On December 3, 2026, read-only probes from base `8a79b52` exercised the existing generated Spanner `many` readers with `cloud.google.com/go/spanner` v1.96.2 on managed Spanner GoogleSQL and Cloud Spanner Emulator 1.5.59 (`linux/arm64`, repository pin), matching earlier local Spanner Omni `r4-LTS.3` results for the three `*All` failures and aliased controls. The new probes reused the six generated `SELECT` bodies, prepending `WITH T AS (SELECT 1 AS Id,'a' AS S), C AS (SELECT 1 AS Id,5 AS CId,'v' AS V)` only ahead of table reads.
+On December 3, 2026, read-only probes from base `8a79b52` exercised the existing generated Spanner `many` readers with `cloud.google.com/go/spanner` v1.96.2 on managed Spanner GoogleSQL, Cloud Spanner Emulator 1.5.59 and Spanner Omni 2026.r4-lts.3. The local engines used the repository’s pinned `linux/arm64` images. The new probes reused the six generated `SELECT` bodies, prepending `WITH T AS (SELECT 1 AS Id,'a' AS S), C AS (SELECT 1 AS Id,5 AS CId,'v' AS V)` only ahead of table reads.
 
 The Go client reported `InvalidArgument: unnamed field 0` for top-level `Id + 1`, nested `c.CId + 1` in `ARRAY(SELECT AS STRUCT ...)`, and an unaliased first `SELECT` of `UNION ALL`. The three aliased controls returned 1, 1, and 2 rows. Raw top-level positional reads returned `2` and `"a"`, whereas positional `row.Columns` into `[]*generated.Kids` still failed on the nested unnamed field. Its aliased control decoded `Next=6`. On managed Spanner, top-level `$`-prefixed aliases lose their names, while an explicitly declared `CAST` `STRUCT` field named `$custom` survives.
 

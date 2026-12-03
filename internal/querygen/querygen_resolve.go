@@ -122,12 +122,16 @@ func resolveQueryCodegen(config QueryCodegenConfig, baseDir string) (*resolvedCo
 		if err := validateUniqueQueryResultFieldNamesAtPath(fields, "", spec.isSpannerStructRead()); err != nil {
 			return nil, fmt.Errorf("query %s: %w", query.Name, err)
 		}
+		item := resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec}
 		merged, err := mergeGoResultFields(structs[structName], fields)
 		if err != nil {
+			if issue := item.spannerDecoderIssue(); issue != nil {
+				return nil, fmt.Errorf("query %s result_struct %s: %s (%w)", query.Name, structName, issue.Message, err)
+			}
 			return nil, fmt.Errorf("query %s result_struct %s: %w", query.Name, structName, err)
 		}
 		structs[structName] = merged
-		queries = append(queries, resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec})
+		queries = append(queries, item)
 		querySpecs = append(querySpecs, spec)
 	}
 	writeStructFields, writeSpecs, err := planWriteSpecs(schemas, config.Writes, baseDir, structs, options.Target)

@@ -650,8 +650,8 @@ A projected column such as `Id` already has one. Give unnamed expressions an
 alias, for example `COUNT(*) AS total`, including expressions in
 `ARRAY(SELECT AS STRUCT ...)` and the first branch of a `UNION ALL`.
 Spanner drops top-level names beginning with `$` from result metadata.
-`vet`, `generate`, and `check` identify the unnamed field by position.
-`plan-report` can still inspect the SQL. [Runtime examples](../../knowledge/research/runtime-verification/unnamed-generated-reads-20261203.md)
+`vet`, `generate`, and `check` identify the unnamed field by position. This error cannot be suppressed or downgraded.
+`plan-report` can still inspect the SQL. [Runtime examples](../../knowledge/research/runtime-verification/unnamed-generated-reads-20261203.md).
 
 Use `queries[].params` when the analyzer needs explicit parameter types, such
 as ambiguous parameters, ARRAY/STRUCT parameters, or separated BigQuery outer

@@ -53,6 +53,11 @@ catalogs:
   result:
     struct: R
     cardinality: %s
+rules:
+  suppressions:
+  - scope: query/Q
+    rule: unnamed-spanner-result-field
+    reason: Regression control for decoder errors.
 `, tc.kind, ddl, tc.sql, tc.mode))
 			var out bytes.Buffer
 			err := run([]string{"vet", "--config", config, "--output", "json"}, &out, &bytes.Buffer{})
@@ -69,7 +74,7 @@ catalogs:
 					t.Fatalf("vet: %v: %s", err, out.String())
 				}
 				d := report.Diagnostics[0]
-				if d.Rule != "unnamed-spanner-result-field" || d.Suppressible || d.Name != "Q" || !strings.Contains(d.Message, tc.missing) || !strings.Contains(d.Message, "AS alias") {
+				if d.Rule != "unnamed-spanner-result-field" || d.Suppressible || d.Suppressed || d.Severity != "error" || d.Stage != "result_decoding" || d.Name != "Q" || !strings.Contains(d.Message, tc.missing) || !strings.Contains(d.Message, "AS alias") {
 					t.Fatalf("unexpected diagnostic: %+v", d)
 				}
 			}
@@ -87,5 +92,32 @@ catalogs:
 				}
 			}
 		})
+	}
+}
+
+func TestSharedResultStructReportsUnnamedFieldConflict(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "queries.yaml")
+	writeTestFile(t, config, `version: v1alpha
+go:
+  package: example
+catalogs:
+- name: app
+  kind: spanner
+queries:
+- name: Integer
+  kind: sql
+  catalog: app
+  sql: SELECT 1
+  result: {struct: Shared}
+- name: Text
+  kind: sql
+  catalog: app
+  sql: SELECT 'text'
+  result: {struct: Shared}
+`)
+	err := run([]string{"generate", "--config", config}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "AS alias") || !strings.Contains(err.Error(), "conflicting types") {
+		t.Fatalf("expected alias and shared type conflict diagnostics, got %v", err)
 	}
 }

@@ -108,6 +108,51 @@
         "nested-anon": "InvalidArgument: unnamed field 0",
         "nested-aliased": "ok, kids[0].Next = 6"
       }
+    },
+    "omni": {
+      "runtime": "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.3@sha256:e1ee15b1b1f9e2f32ce9b9935998ce96f584ef60d3abe550d67dbc2a5eca521b (linux/arm64)",
+      "generated_all": {
+        "top-anon": {
+          "rows_decoded": 0,
+          "outcome": "InvalidArgument: unnamed field 0"
+        },
+        "top-aliased": {
+          "rows_decoded": 1,
+          "outcome": "ok"
+        },
+        "nested-anon": {
+          "rows_decoded": 0,
+          "outcome": "InvalidArgument: unnamed field 0"
+        },
+        "nested-aliased": {
+          "rows_decoded": 1,
+          "outcome": "ok"
+        },
+        "setop-anon": {
+          "rows_decoded": 0,
+          "outcome": "InvalidArgument: unnamed field 0"
+        },
+        "setop-aliased": {
+          "rows_decoded": 2,
+          "outcome": "ok"
+        }
+      },
+      "row_columns": {
+        "top-anon": [
+          2,
+          "a"
+        ],
+        "nested-anon": "InvalidArgument: unnamed field 0",
+        "nested-aliased": "ok, kids[0].Next = 6"
+      },
+      "plan_report": {
+        "TopAnon": "ok",
+        "TopAliased": "ok",
+        "NestedAnon": "ok",
+        "NestedAliased": "ok",
+        "SetOpAnon": "ok",
+        "SetOpAliased": "ok"
+      }
     }
   }
 }
