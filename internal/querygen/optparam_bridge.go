@@ -21,55 +21,59 @@ import (
 // internal/querygen. The marker grammar lives in internal/optparam; this
 // function only translates the QueryCodegenParam list into the optparam
 // param shape and ferries results back.
-func analyzeCodegenQuerySpannerVariants(ddlPath, ddl string, schema QueryCodegenSchema, query QueryCodegenQuery, baseDir string) ([]goResultField, []QueryCodegenPlanQueryVariant, error) {
+func analyzeCodegenQuerySpannerVariants(ddlPath, ddl string, schema QueryCodegenSchema, query QueryCodegenQuery, baseDir string) ([]goResultField, []QueryCodegenPlanQueryVariant, bool, error) {
 	opParams, err := toOptParamParams(query.Params)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := optparam.ValidateGoFields(opParams); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	segments, err := optparam.SegmentTemplate(query.SQL, opParams)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	variants, err := optparam.EnumerateVariants(query.SQL, opParams)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := optparam.VerifyBuilderRoundTrip(segments, variants); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 
 	protoPaths := resolveCodegenPaths(baseDir, schema.ProtoDescriptorFiles)
 	var (
 		firstRowType *spannerpb.StructType
 		firstLabel   string
+		valueTable   bool
 	)
 	for _, v := range variants {
 		analyzer, err := NewAnalyzerFromDDLWithProtoDescriptorFiles(ddlPath, ddl, protoPaths)
 		if err != nil {
-			return nil, nil, fmt.Errorf("variant %s: build analyzer: %w", v.Key(), err)
+			return nil, nil, false, fmt.Errorf("variant %s: build analyzer: %w", v.Key(), err)
 		}
 		for _, p := range query.Params {
 			if mode := optParamMode(p); mode == optparam.ModeOrderByChoice || mode == optparam.ModeSQLChoice {
 				continue
 			}
 			if err := addSpannerQueryParameter(analyzer, query.Name, p); err != nil {
-				return nil, nil, fmt.Errorf("variant %s: %w", v.Key(), err)
+				return nil, nil, false, fmt.Errorf("variant %s: %w", v.Key(), err)
 			}
 		}
-		rowType, err := analyzer.RowTypeForStatement(v.SQL)
+		result, err := analyzer.ResultForStatement(v.SQL)
 		if err != nil {
-			return nil, nil, fmt.Errorf("variant %s: %w", v.Key(), err)
+			return nil, nil, false, fmt.Errorf("variant %s: %w", v.Key(), err)
 		}
+		rowType := result.RowType
+		// Any value-table variant makes the generated reader unusable.
+		valueTable = valueTable || result.ValueTable
 		if firstRowType == nil {
 			firstRowType = rowType
 			firstLabel = v.Key()
 			continue
 		}
 		if !proto.Equal(firstRowType, rowType) {
-			return nil, nil, fmt.Errorf("row type mismatch between variant %s and %s:\n%s\nvs.\n%s",
+			return nil, nil, false, fmt.Errorf("row type mismatch between variant %s and %s:\n%s\nvs.\n%s",
 				firstLabel, v.Key(), prototext.Format(firstRowType), prototext.Format(rowType))
 		}
 	}
@@ -78,7 +82,7 @@ func analyzeCodegenQuerySpannerVariants(ddlPath, ddl string, schema QueryCodegen
 	for _, f := range firstRowType.GetFields() {
 		fields = append(fields, goResultFieldFromSpanner(f.Name, f.Type))
 	}
-	return fields, toPlanQueryVariants(variants), nil
+	return fields, toPlanQueryVariants(variants), valueTable, nil
 }
 
 func emitQueryGoBuilder(query QueryCodegenQuery, builderFunc, paramsType string) (string, []string, error) {

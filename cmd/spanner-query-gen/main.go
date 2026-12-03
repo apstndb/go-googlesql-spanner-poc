@@ -737,7 +737,9 @@ func vetReportFromPlan(plan *querygen.QueryCodegenPlan) vetReport {
 	for _, query := range plan.Queries {
 		suppressions := query.VetSuppressions
 		for _, warning := range query.Warnings {
-			if warning.Rule == "unnamed-spanner-result-field" {
+			// Generated typed readers cannot work around these errors, so
+			// they are neither suppressible nor downgradable.
+			if warning.Rule == "unnamed-spanner-result-field" || warning.Rule == "unsupported-spanner-result-shape" {
 				d := vetDiagnosticFromWarning("query", query.Name, warning, false)
 				d.Stage = "result_decoding"
 				d.Suppressible = false
