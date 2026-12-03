@@ -4,143 +4,371 @@ import (
 	"strings"
 
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
+	"github.com/apstndb/spanalyzer/plancontract"
 	"github.com/cloudspannerecosystem/memefish"
 	"github.com/cloudspannerecosystem/memefish/ast"
 )
 
-// Restrict inference to direct table occurrences in a single SELECT scope.
-// A logical self join can itself contain a physical index back join.
 func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []planReportAccessPath) {
 	if len(paths) < 2 {
 		return
 	}
-	statements, err := memefish.ParseStatements("", sql)
-	if err != nil || len(statements) != 1 {
-		return
-	}
-	var from *ast.From
-	count := 0
-	ast.Inspect(statements[0], func(n ast.Node) bool {
-		if _, ok := n.(*ast.With); ok {
-			count += 2
-			return false
-		}
-		if f, ok := n.(*ast.From); ok {
-			from = f
-			count++
-		}
-		return count < 2
-	})
-	if count != 1 {
-		return
-	}
-	tables, err := comparisonTables(from.Source)
-	if err != nil {
-		return
-	}
-	occurrences := map[string]int{}
-	for _, t := range tables {
-		occurrences[strings.ToLower(t.name)]++
-	}
-	nodes := map[int32]*spannerpb.PlanNode{}
-	for _, n := range plan.GetPlanNodes() {
-		nodes[n.GetIndex()] = n
-	}
-	scanIDs := make(map[int32]bool, len(paths))
-	for _, path := range paths {
-		scanIDs[path.ScanIndex] = true
-	}
+	direct, repeated := scanRelationshipOccurrences(sql)
+	lineage := newScanLineage(plan, paths)
 	for i := range paths {
-		p := &paths[i]
-		if p.ScanTargetKind != "table" {
+		path := &paths[i]
+		if path.ScanTargetKind != "table" {
 			continue
 		}
-		switch occurrences[strings.ToLower(p.BaseTable)] {
-		case 0:
-			continue
-		case 1:
-		default:
-			p.RelationshipHint = "self_join_input"
-			continue
+		base := strings.ToLower(path.BaseTable)
+		if repeated[base] {
+			path.RelationshipHint = "self_join_input"
 		}
-		if !p.HasSeekCondition || len(p.KeyColumns) == 0 || !p.ConditionsComplete {
+		if lineage == nil {
 			continue
 		}
-		if p.LeadingEqualityPrefix == nil || *p.LeadingEqualityPrefix != int64(len(p.KeyColumns)) {
+		source, ok := lineage.primaryKeySource(path)
+		if !ok {
 			continue
 		}
-		sources := map[int32]bool{}
-		for _, cond := range p.SeekConditions {
-			for _, ref := range cond.ReferenceCandidates {
-				if scanIDs[ref.OperatorIndex] {
-					sources[ref.OperatorIndex] = true
-					continue
-				}
-				switch ref.Operator {
-				case "Create Batch":
-					for id := range relationalScanLeaves(ref.OperatorIndex, nodes, scanIDs) {
-						sources[id] = true
-					}
-				case "DataBlockToRow":
-					// A batch scan's target names the batch whose output slots
-					// Create Batch defines, e.g. $v2 and v2.Batch.Id.
-					for leaf := range relationalScanLeaves(ref.OperatorIndex, nodes, scanIDs) {
-						for _, batch := range paths {
-							if batch.ScanIndex != leaf || batch.ScanTargetKind != "batch" || !strings.HasPrefix(batch.ScanTarget, "$") {
-								continue
-							}
-							prefix := strings.TrimPrefix(batch.ScanTarget, "$") + ".Batch."
-							for _, producer := range nodes {
-								if producer.GetDisplayName() != "Create Batch" {
-									continue
-								}
-								for _, link := range producer.GetChildLinks() {
-									if strings.HasPrefix(link.GetVariable(), prefix) {
-										for id := range relationalScanLeaves(producer.GetIndex(), nodes, scanIDs) {
-											sources[id] = true
-										}
-										break
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		if len(sources) != 1 {
-			continue
-		}
-		for _, src := range paths {
-			if sources[src.ScanIndex] && src.ScanTargetKind == "secondary_index" && strings.EqualFold(src.BaseTable, p.BaseTable) {
-				id := src.ScanIndex
-				p.SourceIndexScan = &id
-				p.RelationshipHint = "index_back_join_candidate"
-			}
+		path.PhysicalSourceIndexScan = &source
+		if direct[base] == 1 && !repeated[base] {
+			path.RelationshipHint = "index_back_join_candidate"
+			path.SourceIndexScan = &source
 		}
 	}
 }
 
-func relationalScanLeaves(root int32, nodes map[int32]*spannerpb.PlanNode, scanIDs map[int32]bool) map[int32]bool {
-	leaves, seen := map[int32]bool{}, map[int32]bool{}
-	pending := []int32{root}
-	for len(pending) > 0 {
-		id := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if seen[id] {
-			continue
+// Identify repeated table leaves in the same SELECT block. If the same name
+// also occurs in another block, the SQL alone cannot assign the scans to blocks.
+func scanRelationshipOccurrences(sql string) (direct map[string]int, repeated map[string]bool) {
+	statements, err := memefish.ParseStatements("", sql)
+	if err != nil || len(statements) != 1 {
+		return nil, nil
+	}
+	stmt, ok := statements[0].(*ast.QueryStatement)
+	if !ok {
+		return nil, nil
+	}
+
+	counts := map[string]int{}
+	shadowed := map[string]bool{}
+	selects := map[*ast.Select]map[string]int{}
+	ast.Inspect(stmt, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.With:
+			for _, cte := range n.CTEs {
+				shadowed[strings.ToLower(cte.Name.Name)] = true
+			}
+		case *ast.TableName:
+			counts[strings.ToLower(n.Table.Name)]++
+		case *ast.PathTableExpr:
+			if len(n.Path.Idents) == 2 {
+				name := n.Path.Idents[0].Name + "." + n.Path.Idents[1].Name
+				counts[strings.ToLower(name)]++
+			}
+		case *ast.Select:
+			if n.From == nil {
+				break
+			}
+			tables, err := comparisonTables(n.From.Source)
+			if err != nil {
+				break
+			}
+			block := map[string]int{}
+			for _, table := range tables {
+				block[strings.ToLower(table.name)]++
+			}
+			selects[n] = block
 		}
-		seen[id] = true
-		node := nodes[id]
-		if scanIDs[id] {
-			leaves[id] = true
-			continue
-		}
-		for _, link := range node.GetChildLinks() {
-			if scanIDs[link.GetChildIndex()] || nodes[link.GetChildIndex()].GetKind() == spannerpb.PlanNode_RELATIONAL {
-				pending = append(pending, link.GetChildIndex())
+		return true
+	})
+	repeated = map[string]bool{}
+	for _, block := range selects {
+		for name, count := range block {
+			if count > 1 && count == counts[name] && !shadowed[name] {
+				repeated[name] = true
 			}
 		}
 	}
-	return leaves
+	query := stmt.Query
+	for {
+		switch q := query.(type) {
+		case *ast.Query:
+			if q.With != nil || len(q.PipeOperators) != 0 {
+				return nil, repeated
+			}
+			query = q.Query
+		case *ast.SubQuery:
+			query = q.Query
+		case *ast.Select:
+			direct = selects[q]
+			for name, count := range direct {
+				if count != counts[name] || shadowed[name] {
+					delete(direct, name)
+				}
+			}
+			return direct, repeated
+		default:
+			return nil, repeated
+		}
+	}
+}
+
+type scanLineage struct {
+	nodes   map[int32]*spannerpb.PlanNode
+	parents map[int32][]*spannerpb.PlanNode
+	scans   map[int32]*planReportAccessPath
+}
+
+func newScanLineage(plan *spannerpb.QueryPlan, paths []planReportAccessPath) *scanLineage {
+	l := &scanLineage{
+		nodes:   make(map[int32]*spannerpb.PlanNode, len(plan.GetPlanNodes())),
+		parents: make(map[int32][]*spannerpb.PlanNode),
+		scans:   make(map[int32]*planReportAccessPath, len(paths)),
+	}
+	for _, node := range plan.GetPlanNodes() {
+		if node == nil || node.GetIndex() < 0 || l.nodes[node.GetIndex()] != nil {
+			return nil
+		}
+		l.nodes[node.GetIndex()] = node
+	}
+	for _, node := range plan.GetPlanNodes() {
+		if node.GetKind() != spannerpb.PlanNode_RELATIONAL {
+			continue
+		}
+		for _, link := range node.GetChildLinks() {
+			if child := l.nodes[link.GetChildIndex()]; child.GetKind() == spannerpb.PlanNode_RELATIONAL {
+				l.parents[child.GetIndex()] = append(l.parents[child.GetIndex()], node)
+			}
+		}
+	}
+	for i := range paths {
+		l.scans[paths[i].ScanIndex] = &paths[i]
+	}
+	return l
+}
+
+func (l *scanLineage) primaryKeySource(path *planReportAccessPath) (int32, bool) {
+	if path.BaseTable == "" || !path.ConditionsComplete || !path.HasSeekCondition || len(path.KeyColumns) == 0 ||
+		path.LeadingEqualityPrefix == nil || *path.LeadingEqualityPrefix != int64(len(path.KeyColumns)) {
+		return 0, false
+	}
+	target := l.nodes[path.ScanIndex]
+	input := l.applyInput(target, false)
+	if input == nil {
+		return 0, false
+	}
+	var source int32
+	seenKeys := map[int64]bool{}
+	for _, predicate := range path.SeekKeyPredicates {
+		if predicate.Kind != plancontract.SeekKeyPredicateEquality || predicate.KeyPosition == nil {
+			continue
+		}
+		pos := *predicate.KeyPosition
+		if pos < 0 || pos >= int64(len(path.KeyColumns)) {
+			return 0, false
+		}
+		column := path.KeyColumns[pos]
+		operand := l.seekOperand(target, l.nodes[predicate.Index], column)
+		got, key := l.traceOutput(input, operand)
+		if got == nil || got.ScanTargetKind != "secondary_index" || !strings.EqualFold(got.BaseTable, path.BaseTable) ||
+			!strings.EqualFold(key, column) || (len(seenKeys) != 0 && source != got.ScanIndex) {
+			return 0, false
+		}
+		source = got.ScanIndex
+		seenKeys[pos] = true
+	}
+	return source, len(seenKeys) == len(path.KeyColumns)
+}
+
+// The normalized equality points at the exact binary Function. Only its
+// direct, scan-unbound Reference argument can carry a pass-through PK slot.
+func (l *scanLineage) seekOperand(scan, predicate *spannerpb.PlanNode, column string) string {
+	links := predicate.GetChildLinks()
+	if len(links) != 2 {
+		return ""
+	}
+	for i, link := range links {
+		local := scalarSlotReference(l.nodes[link.GetChildIndex()])
+		if local == "" {
+			continue
+		}
+		binding, unique := outputSlot(scan, local)
+		if !unique || binding == nil || binding.GetType() != "" || !strings.EqualFold(column, scalarColumn(l.nodes[binding.GetChildIndex()])) {
+			continue
+		}
+		operand := scalarSlotReference(l.nodes[links[1-i].GetChildIndex()])
+		other, unique := outputSlot(scan, operand)
+		if unique && other == nil {
+			return operand
+		}
+	}
+	return ""
+}
+
+// applyInput finds the nearest eligible Apply whose Map branch contains use.
+// For a batch scan, the enclosing Distributed Cross Apply owns the batch;
+// the local Cross Apply inside its Map consumes the batch rows.
+func (l *scanLineage) applyInput(use *spannerpb.PlanNode, distributedOnly bool) *spannerpb.PlanNode {
+	seen := map[int32]bool{}
+	for use != nil && !seen[use.GetIndex()] {
+		seen[use.GetIndex()] = true
+		parents := l.parents[use.GetIndex()]
+		if len(parents) != 1 {
+			break
+		}
+		parent := parents[0]
+		switch parent.GetDisplayName() {
+		case "Cross Apply", "Distributed Cross Apply":
+			in, mapped := l.relationalInputs(parent)
+			if in == nil || mapped == nil {
+				return nil
+			}
+			if mapped == use && (!distributedOnly || parent.GetDisplayName() == "Distributed Cross Apply") {
+				return in
+			}
+		default:
+			if !lineagePassThrough(parent) {
+				return nil
+			}
+			in, mapped := l.relationalInputs(parent)
+			if in != use || mapped != nil {
+				return nil
+			}
+		}
+		use = parent
+	}
+	return nil
+}
+
+// traceOutput follows one selected output through known pass-through links.
+// BatchScan's scalar column is a slot name within its own Apply's Create Batch.
+func (l *scanLineage) traceOutput(node *spannerpb.PlanNode, slot string) (*planReportAccessPath, string) {
+	type output struct {
+		index int32
+		slot  string
+	}
+	seen := map[output]bool{}
+	for node != nil && slot != "" {
+		key := output{node.GetIndex(), slot}
+		if seen[key] {
+			break
+		}
+		seen[key] = true
+		link, unique := outputSlot(node, slot)
+		if !unique {
+			break
+		}
+		if scan := l.scans[node.GetIndex()]; scan != nil {
+			if link == nil || link.GetType() != "" {
+				break
+			}
+			column := scalarColumn(l.nodes[link.GetChildIndex()])
+			if column == "" || scan.ScanTargetKind != "batch" {
+				return scan, column
+			}
+			batch, ok := strings.CutPrefix(scan.ScanTarget, "$")
+			if !ok || batch == "" {
+				break
+			}
+			node = l.applyInput(node, true)
+			if node.GetDisplayName() != "Create Batch" {
+				break
+			}
+			slot = batch + ".Batch." + column
+			continue
+		}
+		input, mapped := l.relationalInputs(node)
+		switch node.GetDisplayName() {
+		case "Cross Apply", "Distributed Cross Apply":
+			if link == nil || link.GetType() != "Map" {
+				return nil, ""
+			}
+			input = mapped
+		case "Create Batch", "DataBlockToRow", "DataBlockToRowAdapter":
+			// Both batch conversions declare the slots they publish.
+			if link == nil || link.GetType() != "" || mapped != nil {
+				return nil, ""
+			}
+		default:
+			if !lineagePassThrough(node) || mapped != nil || (link != nil && link.GetType() != "") {
+				return nil, ""
+			}
+		}
+		if link != nil {
+			slot = scalarSlotReference(l.nodes[link.GetChildIndex()])
+		}
+		node = input
+	}
+	return nil, ""
+}
+
+// The relevant wrappers preserve their single input's row columns. Avoid
+// crossing e.g. a set, aggregate or an unrecognized multi-input operator.
+func lineagePassThrough(node *spannerpb.PlanNode) bool {
+	switch node.GetDisplayName() {
+	case "DataBlockToRow", "DataBlockToRowAdapter", "Distributed Union", "Filter", "Filter Scan",
+		"KeyRangeAccumulator", "Limit", "RowToDataBlock", "Serialize Result", "Sort":
+		return true
+	default:
+		return false
+	}
+}
+
+// The observed Apply layout has one untyped Input and one Map relation.
+// Other links may carry scalars, but malformed or extra relations are opaque.
+func (l *scanLineage) relationalInputs(node *spannerpb.PlanNode) (input, mapped *spannerpb.PlanNode) {
+	for _, link := range node.GetChildLinks() {
+		child := l.nodes[link.GetChildIndex()]
+		switch child.GetKind() {
+		case spannerpb.PlanNode_SCALAR:
+		case spannerpb.PlanNode_RELATIONAL:
+			switch {
+			case link.GetVariable() != "":
+				return nil, nil
+			case link.GetType() == "" && input == nil:
+				input = child
+			case link.GetType() == "Map" && mapped == nil:
+				mapped = child
+			default:
+				return nil, nil
+			}
+		default:
+			return nil, nil
+		}
+	}
+	return input, mapped
+}
+
+func outputSlot(node *spannerpb.PlanNode, slot string) (*spannerpb.PlanNode_ChildLink, bool) {
+	var output *spannerpb.PlanNode_ChildLink
+	if slot != "" {
+		for _, link := range node.GetChildLinks() {
+			if link.GetVariable() != slot {
+				continue
+			}
+			if output != nil {
+				return nil, false
+			}
+			output = link
+		}
+	}
+	return output, true
+}
+
+func scalarSlotReference(node *spannerpb.PlanNode) string {
+	slot, ok := strings.CutPrefix(scalarColumn(node), "$")
+	if !ok {
+		return ""
+	}
+	return slot
+}
+
+func scalarColumn(node *spannerpb.PlanNode) string {
+	if node.GetKind() != spannerpb.PlanNode_SCALAR || node.GetDisplayName() != "Reference" ||
+		len(node.GetChildLinks()) != 0 || len(node.GetShortRepresentation().GetSubqueries()) != 0 {
+		return ""
+	}
+	return node.GetShortRepresentation().GetDescription()
 }

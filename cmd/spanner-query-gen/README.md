@@ -541,7 +541,7 @@ each variant requests a structural `PLAN` with the same query parameters and sur
 
 Every comparison variant, including `optimizer`, is rendered from the parsed SQL AST with its own per-variant SQL hash, and predicates on an implicit primary-key suffix have no declared index `key_position`.
 
-In JSON and YAML reports, base-table scans can also show report-only `relationship_hint` annotations (`index_back_join_candidate` paired with `source_index_scan` when a correlated primary-key lookup follows a secondary index scan, or `self_join_input` for repeated join inputs). Because `--index-compare` evaluates structural `AnalyzeQuery` `PLAN` shapes rather than data selectivity or execution cost, use `PROFILE` on representative data when you need latency or rows-read measurements (an opt-in `PROFILE` comparison mode remains future work).
+In JSON and YAML reports, `physical_source_index_scan` identifies the same-table secondary index supplying every primary-key lookup operand when those bindings can be traced. A scan can also carry a logical `relationship_hint`, including `self_join_input`. See [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) for the attribution rules. For latency and rows read, use `PROFILE` on representative data and `profile-compare` for captured reads.
 
 ## Compare seekable key sizes
 
