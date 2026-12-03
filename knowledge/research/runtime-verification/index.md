@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| Managed GoogleSQL, 2026-12-04 JST | [Singers mutation estimates](singers-mutation-count-managed-20261204.md). Four commits match the skill example's bounds and estimates with old-row facts. |
 | Managed GoogleSQL, Omni r4 LTS.3 and Emulator 1.5.59, 2026-12-03 JST | [Unnamed result fields in generated Go reads](unnamed-generated-reads-20261203.md). Aliased and positional controls for three generated readers, plus 18 nested result-shape queries. |
 | Omni r4 LTS.3, r5.2 and r6, 2026-12-02 JST | [Three-suite integration and remote-function PLAN comparison](omni-r6-integration-20261202.md). Literal and table inputs across optimizer versions 1–9. |
 | Omni r4 LTS.3 and r5.2, 2026-12-02 JST | [Typed functions in Seek Condition and Split Range](seek-type-function-atlas-20261202.md). Typed primary keys, bound expressions and operator-local conditions. |

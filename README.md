@@ -87,6 +87,8 @@ With a secondary index on `(FirstName, LastName)`, the offline estimate is
 narrows it to 2 for `(Ada, Reed)` (index entry unchanged) or 4 for
 `(Ada, Park)` (index entry replaced).
 
+[Managed Spanner CommitStats](knowledge/research/runtime-verification/singers-mutation-count-managed-20261204.md) matched these estimates in four single-row commits, returning counts of 2 and 4.
+
 ## Library components
 
 To embed analysis in Go programs, see the
