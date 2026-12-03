@@ -46,7 +46,7 @@ func parseSeekableKeySizes(raw string) ([]int, error) {
 // prepareSeekComparison expands one concrete registered shape. The ordinary
 // collector acquires all its plans in the same catalog with identical bindings.
 func prepareSeekComparison(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, target string, sizes []int) (*seekComparisonOptions, error) {
-	selected, sourceTargetID, err := selectComparisonQuery(config, plan, target)
+	selected, sourceTargetID, err := selectComparisonQuery(config, plan, target, false)
 	if err != nil {
 		return nil, err
 	}
@@ -260,16 +260,24 @@ func seekComparisonCell(values []string) string {
 	return strings.NewReplacer("|", "\\|", "\n", " ", "\r", " ").Replace(strings.Join(values, ", "))
 }
 
-func selectComparisonQuery(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, target string) (*querygen.QueryCodegenPlanQuery, string, error) {
+// selectComparisonQuery selects one registered query target. Writes are
+// selected only by their explicit write/<Name> target ID and only when
+// allowWrites is set; index comparison accepts UPDATE and DELETE writes with a
+// DML PLAN target.
+func selectComparisonQuery(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, target string, allowWrites bool) (*querygen.QueryCodegenPlanQuery, string, error) {
 	var selected *querygen.QueryCodegenPlanQuery
 	var sourceTargetID string
 	for _, query := range querygen.ExpandPlanReportQueries(plan.Queries) {
-		if query.ReportScope != "" && query.ReportScope != "query" {
+		scope := query.ReportScope
+		if scope == "" {
+			scope = "query"
+		}
+		if scope != "query" && scope != "write" {
 			continue
 		}
-		id := planReportVariantTargetID(query.Name, "query", query.ReportVariant, query.ReportVariantCanonical)
+		id := planReportVariantTargetID(query.Name, scope, query.ReportVariant, query.ReportVariantCanonical)
 		canonical := query.ReportVariant == nil || query.ReportVariantCanonical
-		if target != id && (target != query.Name || !canonical) {
+		if target != id && (scope != "query" || target != query.Name || !canonical) {
 			continue
 		}
 		if selected != nil {
@@ -280,10 +288,31 @@ func selectComparisonQuery(config querygen.QueryCodegenConfig, plan *querygen.Qu
 	if selected == nil {
 		return nil, "", fmt.Errorf("comparison target %q was not found", target)
 	}
+	if selected.ReportScope == "write" {
+		if !allowWrites {
+			return nil, "", fmt.Errorf("comparison target %q is a write; seek comparison supports registered SELECT queries", target)
+		}
+		if selected.PlanningError == "" && selected.ReportSkipReason != "" {
+			return nil, "", fmt.Errorf("comparison target %q: %s", target, selected.ReportSkipReason)
+		}
+		var operation string
+		for _, write := range plan.Writes {
+			if write.Name == selected.Name {
+				operation = write.Operation
+			}
+		}
+		if selected.PlanningError == "" && operation != "update" && operation != "delete" {
+			if operation == "insert_or_update" {
+				// Report the public v1alpha spelling of the normalized operation.
+				operation = "upsert"
+			}
+			return nil, "", fmt.Errorf("comparison target %q: index comparison supports UPDATE and DELETE writes, not %q", target, operation)
+		}
+	}
 	if selected.PlanningError != "" {
 		return nil, "", fmt.Errorf("comparison target %q: %s", target, selected.PlanningError)
 	}
-	configQuery := queryCodegenQueriesByName(config.Queries)[selected.Name]
+	configQuery := planReportConfigQuery(queryCodegenQueriesByName(config.Queries), *selected)
 	schema := queryCodegenSchemasByName(config.Schemas)[selected.Catalog]
 	if schema.Dialect != "spanner" || !planReportFederatedQueryIsZero(configQuery.Federated) {
 		return nil, "", fmt.Errorf("comparison target %q must use a Spanner GoogleSQL catalog", target)
