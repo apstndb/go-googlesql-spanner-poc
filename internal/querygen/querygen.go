@@ -338,6 +338,9 @@ func GenerateQueryCode(config QueryCodegenConfig, baseDir string) (string, error
 	var builderImports []string
 	for _, item := range resolved.queries {
 		query, spec := item.query, item.spec
+		if issue := item.spannerDecoderIssue(); issue != nil {
+			return "", fmt.Errorf("query %s: %s", query.Name, issue.Message)
+		}
 		if spec.BuilderFunc != "" {
 			code, imports, err := emitQueryGoBuilder(query, spec.BuilderFunc, spec.ParamsType)
 			if err != nil {
@@ -433,15 +436,16 @@ func queryMethodHasParams(spec resolvedQuerySpec) bool {
 // semantics.
 func specsNeedSpannerQueryTransaction(specs []resolvedQuerySpec) bool {
 	for _, spec := range specs {
-		if strings.ToLower(spec.Dialect) == "bigquery" {
-			continue
-		}
-		switch spec.ResultMode {
-		case "many", "one", "maybe_one":
+		if spec.isSpannerStructRead() {
 			return true
 		}
 	}
 	return false
+}
+
+func (spec resolvedQuerySpec) isSpannerStructRead() bool {
+	return !strings.EqualFold(spec.Dialect, "bigquery") &&
+		(spec.ResultMode == "many" || spec.ResultMode == "one" || spec.ResultMode == "maybe_one")
 }
 
 // writeSpannerQueryTransactionInterface emits the minimal read surface used
@@ -851,6 +855,11 @@ func BuildQueryCodegenPlan(config QueryCodegenConfig, baseDir string) (*QueryCod
 			return nil, err
 		}
 		applyWarningSeverityOverrides(warnings, config.RuleSeverity)
+		// Decoder errors belong to code generation. The same SQL can still
+		// be profiled or inspected with plan-report.
+		if issue := item.spannerDecoderIssue(); issue != nil {
+			warnings = append(warnings, *issue)
+		}
 		topSQL, topSHA := query.SQL, digestString(query.SQL)
 		planVariants := variants
 		if len(variants) > 0 {
@@ -3410,11 +3419,7 @@ func applyRequiredFields(fields []goResultField, required []string, policy strin
 	return out, nil
 }
 
-func validateUniqueQueryResultFieldNames(fields []goResultField) error {
-	return validateUniqueQueryResultFieldNamesAtPath(fields, "")
-}
-
-func validateUniqueQueryResultFieldNamesAtPath(fields []goResultField, parentPath string) error {
+func validateUniqueQueryResultFieldNamesAtPath(fields []goResultField, parentPath string, checkNamesForDecoder bool) error {
 	seen := make(map[string]string, len(fields))
 	for _, field := range fields {
 		path := field.Name
@@ -3422,7 +3427,9 @@ func validateUniqueQueryResultFieldNamesAtPath(fields []goResultField, parentPat
 			path = parentPath + "." + field.Name
 		}
 		key := strings.ToLower(field.Name)
-		if first, ok := seen[key]; ok {
+		// Unnamed Spanner fields have no name to collide on. The decoder
+		// diagnostic gives their position and an actionable alias remedy.
+		if first, ok := seen[key]; ok && (!checkNamesForDecoder || !unnamedSpannerResultName(field.Name, parentPath == "")) {
 			return fmt.Errorf(
 				"duplicate query result field %q at path %q; conflicts case-insensitively with %q at the same nesting level",
 				field.Name,
@@ -3431,7 +3438,7 @@ func validateUniqueQueryResultFieldNamesAtPath(fields []goResultField, parentPat
 			)
 		}
 		seen[key] = field.Name
-		if err := validateUniqueQueryResultFieldNamesAtPath(field.Fields, path); err != nil {
+		if err := validateUniqueQueryResultFieldNamesAtPath(field.Fields, path, checkNamesForDecoder); err != nil {
 			return err
 		}
 	}

@@ -87,6 +87,7 @@ observation date.
 | 2026-11-29 04:30–04:31 UTC, GoogleSQL | Recheck | All 707 profiles reproduce the Omni prefix counts, including exhausted scans, early LIMIT and discrete-key controls. | [Composite index seek counts](../seek-count-prefix-units-20261129.md) |
 | 2026-11-29 UTC, GoogleSQL (November 29 and 30 JST) | Follow-up | Both 32-profile ten-row suites matched Omni. The second suite isolated LastName upper bounds and separate seek intervals. | [Model and review controls](../seek-count-prefix-units-20261129.md#model-checks-on-a-separate-ten-row-fixture) |
 | 2026-12-01 JST, GoogleSQL | Follow-up | Matched Omni across all 42 phase pairs for 14 mixed DML and buffered Mutation cases, including ordinary non-unique indexes. | [Indexed CommitStats](../mixed-disjoint-key-bounds-20261112.md#managed-and-omni-calibration-december-1) |
+| 2026-12-03 JST, GoogleSQL | First coverage | Generated Go reads failed to decode three unnamed projections. Naming the fields returned 1, 1 and 2 rows. | [Unnamed result fields](../unnamed-generated-reads-20261203.md) |
 
 ## Publication and source context
 

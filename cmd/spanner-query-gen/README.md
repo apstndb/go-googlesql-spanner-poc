@@ -644,6 +644,15 @@ the current generated runtime surface. A future `commands` surface may replace
 or refine the DML shape, but it is not required for the current v1alpha
 implementation.
 
+Spanner queries with `many`, `one`, or `maybe_one` cardinality use Go readers
+that decode by name. Every output column and nested struct field needs a name.
+A projected column such as `Id` already has one. Give unnamed expressions an
+alias, for example `COUNT(*) AS total`, including expressions in
+`ARRAY(SELECT AS STRUCT ...)` and the first branch of a `UNION ALL`.
+Spanner drops top-level names beginning with `$` from result metadata.
+`vet`, `generate`, and `check` identify the unnamed field by position. This error cannot be suppressed or downgraded.
+`plan-report` can still inspect the SQL. [Runtime examples](../../knowledge/research/runtime-verification/unnamed-generated-reads-20261203.md).
+
 Use `queries[].params` when the analyzer needs explicit parameter types, such
 as ambiguous parameters, ARRAY/STRUCT parameters, or separated BigQuery outer
 and Spanner inner SQL scopes. `params` is analyzer type input, not generated

@@ -25,6 +25,48 @@ type resolvedCodegenQuery struct {
 	spec     resolvedQuerySpec
 }
 
+// Spanner omits dollar-prefixed output names from result metadata, even
+// when they come from a quoted SQL alias. The Go client's ToStruct also
+// matches fields by name inside ARRAY<STRUCT>.
+func (q resolvedCodegenQuery) spannerDecoderIssue() *QueryCodegenPlanWarning {
+	if !q.spec.isSpannerStructRead() {
+		return nil
+	}
+	path := unnamedResultField(q.fields, "")
+	if path == "" {
+		return nil
+	}
+	return &QueryCodegenPlanWarning{
+		Rule: "unnamed-spanner-result-field", Severity: "error",
+		Message: fmt.Sprintf("Spanner result field %s has no decodable name; add an AS alias that does not start with $", path),
+	}
+}
+
+func unnamedResultField(fields []goResultField, prefix string) string {
+	for i, f := range fields {
+		// Top-level aliases beginning with $ are internal output names. Nested
+		// fields already use the resolved STRUCT type, where a declared field
+		// (for example in a CAST) can really be named "$custom".
+		if unnamedSpannerResultName(f.Name, prefix == "") {
+			return fmt.Sprintf("%s#%d", prefix, i+1)
+		}
+		if len(f.Fields) > 0 {
+			path := prefix + f.Name
+			if f.Repeated {
+				path += "[]"
+			}
+			if missing := unnamedResultField(f.Fields, path+"."); missing != "" {
+				return missing
+			}
+		}
+	}
+	return ""
+}
+
+func unnamedSpannerResultName(name string, topLevel bool) bool {
+	return name == "" || (topLevel && strings.HasPrefix(name, "$"))
+}
+
 // resolveQueryCodegen owns input validation, SQL analysis, DTO merging, write
 // planning and package namespace validation for both public entry points.
 // Audit-only catalog metadata and warnings remain in the plan projection.
@@ -72,20 +114,24 @@ func resolveQueryCodegen(config QueryCodegenConfig, baseDir string) (*resolvedCo
 		if err != nil {
 			return nil, fmt.Errorf("query %s: %w", query.Name, err)
 		}
-		if err := validateUniqueQueryResultFieldNames(fields); err != nil {
-			return nil, fmt.Errorf("query %s: %w", query.Name, err)
-		}
 		structName := queryResultStructName(query)
-		merged, err := mergeGoResultFields(structs[structName], fields)
-		if err != nil {
-			return nil, fmt.Errorf("query %s result_struct %s: %w", query.Name, structName, err)
-		}
-		structs[structName] = merged
 		spec, err := newResolvedQuerySpec(schemas, query, structName, i)
 		if err != nil {
 			return nil, err
 		}
-		queries = append(queries, resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec})
+		if err := validateUniqueQueryResultFieldNamesAtPath(fields, "", spec.isSpannerStructRead()); err != nil {
+			return nil, fmt.Errorf("query %s: %w", query.Name, err)
+		}
+		item := resolvedCodegenQuery{query: query, fields: fields, variants: variants, spec: spec}
+		merged, err := mergeGoResultFields(structs[structName], fields)
+		if err != nil {
+			if issue := item.spannerDecoderIssue(); issue != nil {
+				return nil, fmt.Errorf("query %s result_struct %s: %s (%w)", query.Name, structName, issue.Message, err)
+			}
+			return nil, fmt.Errorf("query %s result_struct %s: %w", query.Name, structName, err)
+		}
+		structs[structName] = merged
+		queries = append(queries, item)
 		querySpecs = append(querySpecs, spec)
 	}
 	writeStructFields, writeSpecs, err := planWriteSpecs(schemas, config.Writes, baseDir, structs, options.Target)

@@ -60,6 +60,7 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-02 JST, r4 LTS.3 and r5.2 (linux/arm64) | Follow-up | Compared typed scalar, graph, search and ANN plans. | [Function and type atlas](../seek-type-function-atlas-20261202.md) |
 | 2026-12-02 JST, r6 (linux/arm64) | First full integration run | All 18 remote-function PLAN requests returned `Internal`, matching r5.2. LTS.3 produced a plan for each request. | [Three-suite comparison](../omni-r6-integration-20261202.md) |
 | 2026-12-03 JST, r6 (linux/arm64) | Recheck | At `0ca88ff`, r6 passed query generation and schema reconstruction and returned gRPC `Internal` on all 18 remote-function PLAN requests. | [Clean-tree replay](../evidence/omni-r6-integration-20261202/replay-20261203.json) |
+| 2026-12-03 JST, r4 LTS.3 (linux/arm64) | First coverage | The Go client failed to decode the three unnamed results. Their aliased controls returned 1, 1 and 2 rows. All six queries produced plans. | [Unnamed result fields](../unnamed-generated-reads-20261203.md) |
 
 ## Publication and source context
 

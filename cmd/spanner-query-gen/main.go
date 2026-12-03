@@ -737,6 +737,13 @@ func vetReportFromPlan(plan *querygen.QueryCodegenPlan) vetReport {
 	for _, query := range plan.Queries {
 		suppressions := query.VetSuppressions
 		for _, warning := range query.Warnings {
+			if warning.Rule == "unnamed-spanner-result-field" {
+				d := vetDiagnosticFromWarning("query", query.Name, warning, false)
+				d.Stage = "result_decoding"
+				d.Suppressible = false
+				report.Diagnostics = append(report.Diagnostics, d)
+				continue
+			}
 			suppression, suppressed := warningSuppression(warning.Rule, suppressions)
 			diagnostic := vetDiagnosticFromWarning("query", query.Name, warning, suppressed)
 			diagnostic.Suppression = vetSuppressionPtr("query", query.Name, suppression, suppressed)
