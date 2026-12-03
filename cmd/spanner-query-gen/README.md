@@ -116,6 +116,16 @@ If neither config `go.out` nor `--out` is set, generated Go code is written to
 stdout. Use `--out -` to force stdout. `check` is equivalent to
 `generate --check`.
 
+By default, `generate` and `check` stop at the first error. Pass `--keep-going`
+to validate all configured queries and writes before exiting with a nonzero
+status when any check fails, reporting the first actionable failure for each
+failing target and checking shared Go DTO and package symbol conflicts without
+letting a rejected target mask later errors. Whole-run configuration parsing and
+CLI argument checks still fail immediately, and `check` requires a file output
+path. If validation fails, stdout receives no partial Go code and any existing output
+file is left unchanged; when every check passes, `generate` writes normally and
+`check` verifies that the destination file is up to date.
+
 Subcommands accept flags only. Unexpected positional arguments are rejected
 before reading configuration, writing output, or starting a runtime. Pass boolean
 flag values with `=`, for example `--check=false`; `--check false` is rejected.

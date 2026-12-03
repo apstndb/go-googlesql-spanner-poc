@@ -94,6 +94,7 @@ func runGenerate(args []string, stdout, stderr io.Writer, forceCheck bool) error
 	configPath := fs.String("config", "spanner-query-gen.yaml", "query code generation config file")
 	outOverride := fs.String("out", "", "override output Go file path; use - for stdout")
 	check := fs.Bool("check", false, "verify the generated file is up to date without writing it")
+	keepGoing := fs.Bool("keep-going", false, "check every configured target before returning generation errors")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -114,7 +115,11 @@ func runGenerate(args []string, stdout, stderr io.Writer, forceCheck bool) error
 	if *outOverride != "" {
 		outputPath = *outOverride
 	}
-	code, err := querygen.GenerateQueryCode(config, filepath.Dir(*configPath))
+	generate := querygen.GenerateQueryCode
+	if *keepGoing {
+		generate = querygen.GenerateQueryCodeKeepGoing
+	}
+	code, err := generate(config, filepath.Dir(*configPath))
 	if err != nil {
 		return err
 	}
