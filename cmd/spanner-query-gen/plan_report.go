@@ -39,8 +39,9 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	configPath := fs.String("config", "spanner-query-gen.yaml", "query code generation config file")
 	extractionFile := fs.String("extraction-manifest", "", "config-relative JSON file of caller-declared SQL origins and unanalysed source ranges")
 	seekTarget := fs.String("seek-compare", "", "compare SEEKABLE_KEY_SIZE for one registered query name or target ID")
-	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered SELECT")
-	indexTable := fs.String("index-table", "", "table name or alias to vary for --index-compare on a join")
+	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered SELECT, UPDATE or DELETE")
+	indexTable := fs.String("index-table", "", "physical table name or alias to vary for --index-compare")
+	indexOccurrence := fs.Int("index-occurrence", 0, "1-based occurrence among matching tables in SQL text order for --index-compare")
 	seekSizes := fs.String("seekable-key-sizes", "", "comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)")
 	output := fs.String("output", "markdown", "report output format: markdown, yaml, or json")
 	summary := fs.Bool("summary", false, "emit a lightweight JSON/YAML summary without rendered plans, SQL, or operator graphs")
@@ -74,6 +75,15 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	comparisonTarget := strings.TrimSpace(*seekTarget)
 	if comparisonTarget == "" && *seekSizes != "" {
 		return fmt.Errorf("--seekable-key-sizes requires --seek-compare")
+	}
+	occurrenceSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "index-occurrence" {
+			occurrenceSet = true
+		}
+	})
+	if occurrenceSet && (*indexOccurrence < 1 || *indexTarget == "") {
+		return fmt.Errorf("--index-occurrence requires --index-compare and a positive position")
 	}
 	if *indexTable != "" && *indexTarget == "" {
 		return fmt.Errorf("--index-table requires --index-compare")
@@ -157,7 +167,7 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if *indexTarget != "" {
-		if err := prepareIndexComparison(config, plan, baseDir, *indexTarget, *indexTable); err != nil {
+		if err := prepareIndexComparison(config, plan, baseDir, *indexTarget, *indexTable, *indexOccurrence); err != nil {
 			return err
 		}
 	}

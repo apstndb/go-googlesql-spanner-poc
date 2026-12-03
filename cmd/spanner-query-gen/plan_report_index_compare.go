@@ -48,48 +48,38 @@ func comparisonTables(expr ast.TableExpr) ([]comparisonTable, error) {
 
 type indexPlanVariant struct{ label, sql string }
 
-func indexPlanVariants(input, table string, targets []plancontract.ScanTarget) ([]indexPlanVariant, error) {
+func indexPlanVariants(input, table string, occurrence int, targets []plancontract.ScanTarget) ([]indexPlanVariant, error) {
 	stmts, err := memefish.ParseStatements("", input)
 	if err != nil {
 		return nil, err
 	}
 	if len(stmts) != 1 {
-		return nil, fmt.Errorf("index comparison requires one SELECT")
+		return nil, fmt.Errorf("index comparison requires one statement")
 	}
-	stmt, ok := stmts[0].(*ast.QueryStatement)
-	if !ok {
-		return nil, fmt.Errorf("index comparison requires a SELECT")
-	}
-	query := stmt.Query
-	if outer, ok := query.(*ast.Query); ok {
-		if outer.With != nil || outer.ForUpdate != nil || len(outer.PipeOperators) > 0 {
-			return nil, fmt.Errorf("index comparison requires a direct SELECT")
-		}
-		query = outer.Query
-	}
-	sel, ok := query.(*ast.Select)
-	if !ok || sel.From == nil {
-		return nil, fmt.Errorf("index comparison requires FROM")
-	}
-	tables, err := comparisonTables(sel.From.Source)
+	stmt := stmts[0]
+	tables, err := comparisonOccurrences(stmt)
 	if err != nil {
 		return nil, err
 	}
-	if len(tables) > 1 && table == "" {
-		return nil, fmt.Errorf("select a join input with --index-table")
-	}
-	var selected *comparisonTable
-	for i, t := range tables {
+	var matches []comparisonTable
+	for _, t := range tables {
 		if table == "" || strings.EqualFold(table, t.alias) || strings.EqualFold(table, t.name) {
-			if selected != nil {
-				return nil, fmt.Errorf("ambiguous index comparison table %q", table)
-			}
-			selected = &tables[i]
+			matches = append(matches, t)
 		}
 	}
-	if selected == nil {
-		return nil, fmt.Errorf("unknown index comparison table %q", table)
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("no matching physical table for index comparison %q", table)
 	}
+	if occurrence < 0 || occurrence > len(matches) {
+		return nil, fmt.Errorf("index occurrence %d is outside 1..%d", occurrence, len(matches))
+	}
+	if occurrence == 0 {
+		if len(matches) != 1 {
+			return nil, fmt.Errorf("ambiguous index comparison (%d matches): select a table with --index-table or a position with --index-occurrence", len(matches))
+		}
+		occurrence = 1
+	}
+	selected := matches[occurrence-1]
 	known := false
 	var names []string
 	for _, target := range targets {
@@ -133,7 +123,7 @@ func indexPlanVariants(input, table string, targets []plancontract.ScanTarget) (
 	return out, nil
 }
 
-func prepareIndexComparison(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir, target, table string) error {
+func prepareIndexComparison(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir, target, table string, occurrence int) error {
 	selected, _, err := selectComparisonQuery(config, plan, target)
 	if err != nil {
 		return err
@@ -143,7 +133,7 @@ func prepareIndexComparison(config querygen.QueryCodegenConfig, plan *querygen.Q
 	if err != nil {
 		return err
 	}
-	variants, err := indexPlanVariants(selected.SQL, table, targets)
+	variants, err := indexPlanVariants(selected.SQL, table, occurrence, targets)
 	if err != nil {
 		return err
 	}
