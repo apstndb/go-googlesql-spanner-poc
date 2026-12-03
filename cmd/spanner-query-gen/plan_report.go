@@ -39,7 +39,7 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	configPath := fs.String("config", "spanner-query-gen.yaml", "query code generation config file")
 	extractionFile := fs.String("extraction-manifest", "", "config-relative JSON file of caller-declared SQL origins and unanalysed source ranges")
 	seekTarget := fs.String("seek-compare", "", "compare SEEKABLE_KEY_SIZE for one registered query name or target ID")
-	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered SELECT, UPDATE or DELETE")
+	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered query or a write/<Name> UPDATE or DELETE")
 	indexTable := fs.String("index-table", "", "physical table name or alias to vary for --index-compare")
 	indexOccurrence := fs.Int("index-occurrence", 0, "1-based occurrence among matching tables in SQL text order for --index-compare")
 	seekSizes := fs.String("seekable-key-sizes", "", "comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)")

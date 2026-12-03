@@ -500,7 +500,7 @@ Usage of spanner-query-gen plan-report:
   -format string
         spannerplan tree format: current, traditional, or compact (default "current")
   -index-compare string
-        compare the optimizer choice, base table and declared secondary indexes for a registered SELECT, UPDATE or DELETE
+        compare the optimizer choice, base table and declared secondary indexes for a registered query or a write/<Name> UPDATE or DELETE
   -index-occurrence int
         1-based occurrence among matching tables in SQL text order for --index-compare
   -index-table string
@@ -545,6 +545,8 @@ go run ./cmd/spanner-query-gen plan-report \
 ```
 
 Pipe queries, `FOR UPDATE`, nested DML, and `INSERT` are outside the supported comparison shapes.
+
+A registered DML write can be selected with an explicit target ID such as `--index-compare write/UpdateLabel`. A bare name selects a query. Only `update` and `delete` writes with a DML `PLAN` target are supported. The report records `write/<Name>` in `index_comparison_target`, while each variant keeps the `write` scope and write parameter bindings under a distinct `write/<Name>/variant/...` `target_id` and runs as a `PLAN`-only DML request in a transaction that always rolls back. Use `--seek-compare` for reads. Mutation-only writes have no SQL plan. Index comparison also excludes `insert` and `upsert` (which emits `INSERT OR UPDATE`).
 
 When a statement contains a single physical table occurrence, `--index-compare QueryName` selects it automatically. If more than one physical table occurrence matches, `--index-compare` fails by default instead of guessing:
 

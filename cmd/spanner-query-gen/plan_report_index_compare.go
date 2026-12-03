@@ -124,7 +124,7 @@ func indexPlanVariants(input, table string, occurrence int, targets []plancontra
 }
 
 func prepareIndexComparison(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir, target, table string, occurrence int) error {
-	selected, _, err := selectComparisonQuery(config, plan, target)
+	selected, _, err := selectComparisonQuery(config, plan, target, true)
 	if err != nil {
 		return err
 	}
