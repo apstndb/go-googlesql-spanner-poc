@@ -326,17 +326,17 @@ type QueryCodegenPlanField struct {
 }
 
 func GenerateQueryCode(config QueryCodegenConfig, baseDir string) (string, error) {
-	return generateQueryCode(config, baseDir, false)
+	return generateQueryCode(config, baseDir, resolveStrict)
 }
 
 // GenerateQueryCodeKeepGoing validates independent generation targets before
 // reporting errors. It returns complete Go code only if all checks succeed.
 func GenerateQueryCodeKeepGoing(config QueryCodegenConfig, baseDir string) (string, error) {
-	return generateQueryCode(config, baseDir, true)
+	return generateQueryCode(config, baseDir, collectGenerationErrors)
 }
 
-func generateQueryCode(config QueryCodegenConfig, baseDir string, keepGoing bool) (string, error) {
-	resolved, err := resolveGeneration(config, baseDir, keepGoing)
+func generateQueryCode(config QueryCodegenConfig, baseDir string, mode resolutionMode) (string, error) {
+	resolved, err := resolveGeneration(config, baseDir, mode)
 	if err != nil {
 		return "", err
 	}
@@ -825,7 +825,17 @@ func digestBytes(value []byte) string {
 }
 
 func BuildQueryCodegenPlan(config QueryCodegenConfig, baseDir string) (*QueryCodegenPlan, error) {
-	resolved, err := resolveQueryCodegen(config, baseDir)
+	return buildQueryCodegenPlan(config, baseDir, resolveStrict)
+}
+
+// BuildQueryCodegenPlanKeepGoing collects independent planning conflicts in
+// declaration order. Decoder diagnostics stay in the plan's query warnings.
+func BuildQueryCodegenPlanKeepGoing(config QueryCodegenConfig, baseDir string) (*QueryCodegenPlan, error) {
+	return buildQueryCodegenPlan(config, baseDir, collectPlanningErrors)
+}
+
+func buildQueryCodegenPlan(config QueryCodegenConfig, baseDir string, mode resolutionMode) (*QueryCodegenPlan, error) {
+	resolved, err := resolveGeneration(config, baseDir, mode)
 	if err != nil {
 		return nil, err
 	}

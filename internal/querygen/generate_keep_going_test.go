@@ -35,6 +35,21 @@ func TestKeepGoingAlsoReportsWritesAndSharedStructConflicts(t *testing.T) {
 		}
 		after = pos
 	}
+	_, planErr := BuildQueryCodegenPlanKeepGoing(config, dir)
+	joined, ok := planErr.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("want separate planning errors, got %v", planErr)
+	}
+	failures := joined.Unwrap()
+	wantTargets := []string{"MissingColA", "MissingColB", "Shared", "AnotherRow", "BadWrite"}
+	if len(failures) != len(wantTargets) {
+		t.Fatalf("want planning errors only: %v", failures)
+	}
+	for i, target := range wantTargets {
+		if !strings.Contains(failures[i].Error(), target) {
+			t.Fatalf("planning error %d: got %v, want %s", i, failures[i], target)
+		}
+	}
 }
 
 func TestKeepGoingRejectsTargetWithoutClaimingSharedDTO(t *testing.T) {
