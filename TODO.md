@@ -53,15 +53,16 @@ architecture.
   `protodesc.Files` pool. PROTO/ENUM fix-up must still run over every `TypeSpec`
   carrier, including model inputs/outputs and view-derived types, not only
   table columns.
-- [ ] **Strengthen `plancontract` as an independently reliable module.** Add
-  table-driven tests for operator-family classification, topology,
-  predefined-contract expansion, YAML validation, CEL evaluation, and digest
-  behavior. Input validation is now shared by `ReadFile`, `Validate`, and
-  `Evaluate`, including predicate expansion and CEL compilation before target
-  lookup. Consider reporting per-contract runtime CEL errors instead of aborting the whole
-  batch, prefer typed CEL inputs for normalized data, make digests deterministic
-  by sorting by node index, include scan-target identity where appropriate, and
-  emit diagnostics when a family comes from a heuristic fallback.
+- [ ] **Strengthen `plancontract` as an independently reliable module.** Input
+  validation (including predicate expansion and CEL compilation before target
+  lookup), per-contract runtime CEL error isolation (`not_evaluated` /
+  `evaluation_error`), index-sorted `OperatorTreeDigest` including
+  `scan_target`, `ClassificationWarnings` for unknown operator, join, and
+  aggregate families, and baseline table-driven tests are implemented. Prefer
+  typed CEL inputs for normalized data, emit diagnostics when a classified
+  family comes from a heuristic fallback, and expand table-driven tests for
+  remaining operator-family, topology, predefined-contract, YAML, CEL, and
+  digest edge cases.
 - [ ] **Refactor `plan-report` around testable boundaries.** Split the large
   command file into command, collection, rendering, and type files; replace
   historical one-line forwarding helpers with direct plancontract calls; and
@@ -70,18 +71,17 @@ architecture.
   their unit-test boundary while splitting the remaining rendering code.
 - [ ] **Finish querygen and optparam structural cleanup.** Generation and
   plan projection now share SQL resolution, analysis, DTO merging, write
-  planning, and namespace validation. Dedupe table
-  and index key-prefix predicate assembly, escape GoogleSQL string literals and identifiers
-  according to dialect rules, escape generated struct-tag values, introduce
-  one package-wide symbol
-  allocator for top-level and nested generated declarations, compile complete
-  generated packages in a collision/type matrix, make missing required-field
-  diagnostics deterministic, dedupe generated optional-builder labels when one
-  param appears in multiple segments, and make marker extraction reject
-  strings/comments/orphaned residual markers intentionally.
+  planning, namespace validation, and quoted struct-tag escaping. Dedupe
+  table and index key-prefix predicate assembly, escape GoogleSQL string
+  literals and identifiers according to dialect rules, introduce one
+  package-wide symbol allocator for top-level and nested generated
+  declarations, compile complete generated packages in a collision/type
+  matrix, make missing required-field diagnostics deterministic, dedupe
+  generated optional-builder labels when one param appears in multiple
+  segments, and make marker extraction reject strings/comments/orphaned
+  residual markers intentionally.
 - [ ] **Use tooling to prevent repeat classes of bugs.** Add targeted lints or
-  tests for exhaustive `spannerpb.TypeCode` and AST-kind switches, align
-  spannerplan versions across modules once the local replace is gone, add a
+  tests for exhaustive `spannerpb.TypeCode` and AST-kind switches, add a
   focused GC-enabled subprocess or stress gate so suite-wide GC suppression
   does not permanently hide WASM-wrapper lifecycle regressions, and modernize
   developer probes such as semicolon-splitting DDL helpers so they reuse
@@ -89,15 +89,37 @@ architecture.
 
 ## Analyzer And Catalog
 
+- [ ] **Replay the row-type and function differential across engines.** At
+  `2f8ed3f`, 10 of the 70 queries analyzed locally failed Omni LTS.3 PLAN
+  and seven of those still generated Go code. Preserve the SQL, required DDL
+  and compact outcomes, with dialect and runtime identity. Compare managed,
+  Emulator 1.5.59 and Omni r5.2/r6
+  against LTS.3, distinguishing analyzer rejection, PLAN rejection and
+  returned row metadata. Prioritize these controls before adding diagnostics:
+  - Compare `ARRAY_AGG(STRUCT(...))` on empty and populated input with an
+    explicitly typed empty-array fallback using `COALESCE`.
+  - Run `ROW_NUMBER` and `SUM` separately and together with identical and
+    different window specifications.
+  - Compare a SELECT-list call with each supported context: `SEARCH` in
+    `WHERE`, `PENDING_COMMIT_TIMESTAMP()` in an eligible write, and
+    `APPROX_COSINE_DISTANCE` in a vector-index `ORDER BY ... LIMIT`.
 - Continue comparing native proto/enum analyzer behavior with Cloud Spanner
   and the Cloud Spanner emulator (top-level proto outputs, nested fields,
-  arrays, enum values).
+  arrays, enum values). Compare full returned protobuf types, including type
+  names, using the same descriptor set on each engine.
 - Keep regular indexes, vector indexes, and search indexes ignored for
   row-type analysis unless a future feature needs index metadata for
   generated queries or plan reports.
 - Add live verification hooks for BigQuery external dataset access when a
   stable evidence source is available. The current config support is static
   modeling.
+
+## Queue Mutation Counts
+
+- [ ] Revisit scalar-inside-array lease-token binding, redelivery after ACK,
+  malformed tokens and the availability of CommitStats for RECEIVE/RENEWLEASE.
+  Use the [existing queue observations](knowledge/research/write-analysis/mixed-transactions-and-evidence-20261112.md#remaining-known-unknowns-after-document-review)
+  to select controls. A missing caller commit count does not establish zero.
 
 ## Generated Code Surface
 
@@ -111,7 +133,9 @@ config/output freeze (v1 freeze is deliberately deferred).
   `IS NOT DISTINCT FROM`. Result structs always emit nullable types.
   Shorthand kinds project bare table columns, so nullability is derivable.
   Decide whether `kind: sql` stays conservative and whether that split is
-  acceptable for DTO reuse.
+  acceptable for DTO reuse. Exercise named projections with a NULL scalar,
+  empty arrays, and nullable nested values in generated readers before changing
+  defaults or the caller's `required` override.
 - [ ] **omit_when_empty on kind:index.** Currently rejected (key columns are
   scalar; ARRAY keys are rare). Lift if needed.
 - [ ] **Tristate API.** Combine `null_is_null` + `omit_when_null` into a
@@ -119,11 +143,30 @@ config/output freeze (v1 freeze is deliberately deferred).
 
 ## Plan Reports And Contracts
 
+- [ ] **Complete the remaining PROFILE comparisons for seek width.** The
+  [Omni predicate controls](tools/spanner-query-plan-shape/predicate_seek_controls_omni_test.go)
+  already cover outer guards, next-key ranges and nullable index lookups.
+  Compare a function of a correlated value with a precomputed slot in both
+  batch modes, and compare nullable index and primary-key lookups with a
+  non-NULL literal under `AUTO_PARAMETER=OFF` and with a NULL binding.
+  Record result rows and scan-local rows and seeks for true, false and NULL
+  inputs. Distinguish an omitted counter from zero.
+
 - Capture effective optimizer version and statistics package when the backend
   source can expose them reliably.
-- Capture Spanner Omni backend identity automatically when spanemuboost or
-  the backend runtime exposes stable version/image digest evidence (see the
-  spanemuboost item below).
+- [ ] **Reconcile `plan-report` backend identity with `spanemuboost` image
+  provenance.** Command-owned Omni cold starts already record the configured
+  `runtime_targets.json` pin (`source: runtime_targets`), while attached
+  endpoints record caller flags (`source: manual`) or `not_recorded`
+  (`source: external_unverified`). `spanemuboost` v0.4.12 exposes
+  `RuntimeImageProvenance` (container inspection for owned runtimes with
+  `ObservedByThisProcess: true`, producer-reported `Endpoint.Provenance` with
+  `ObservedByThisProcess: false`, and `unverified` for raw URIs or legacy
+  endpoints). Decide whether and how `plan-report` should surface observed
+  owned-container and producer-reported endpoint provenance without
+  conflating configured pins, container inspection, endpoint metadata, and
+  caller assertions, while keeping raw-URI/external endpoints unverified
+  until Omni exposes runtime identity directly.
 - Keep PLAN-only contract evaluation explicit. PROFILE execution stats are
   out of scope unless a separate profile-contract surface is designed.
 - Grow predefined operator families only from observed plans, fixtures, or
@@ -156,10 +199,12 @@ config/output freeze (v1 freeze is deliberately deferred).
   Concrete normalization IDs now change when digest inputs or family semantics
   change; the remaining step is a canonical topology encoding that does not
   make an otherwise equivalent renumbered plan compare different.
-- [ ] **Design a separate read-only profile-report surface.** Normalize query
-  and node runtime statistics and ratios with dataset/setup/warmup/repetition
-  provenance. Keep DML out of PROFILE and keep runtime thresholds out of the
-  structural PLAN contract surface.
+- [ ] **Make repeated read-only PROFILE measurements reproducible.** Build
+  on [offline PROFILE comparison](cmd/spanner-query-gen/README.md#compare-captured-profile-results).
+  Record dataset and setup, warm-up, repetitions, and selectivity when capturing
+  each pair. Compare hinted and unhinted reads at low and high selectivity
+  with identical bindings and result rows. Report index and base-table work
+  separately. Keep latency thresholds outside structural PLAN contracts.
 - [ ] **Decide blocking_operator attribution for wrapper/implementation
   pairs.** Found by reading family-annotated rendered output: the
   push_broadcast_hash_join wrapper is in `streamBlockingOperatorFamily` but
@@ -193,28 +238,14 @@ plan acquisition workflows. spannerplan already covers variable resolution
 already draws distribution boundaries (dashed, SVG / mermaid.js), so those
 are out of scope.
 
-- [x] **Validation approach for the spannerplan extension point:** validated
-  on 2026-06-12. Two complementary hooks are prototyped on the local
-  `row-annotator` branch of a spannerplan checkout: value-replacing
-  `queryplan.WithMetadataValueFunc` (plus a
-  `reference.WithQueryPlanOptions` passthrough) for enriching fields the
-  plan already renders, and additive
-  `plantree.WithRowAnnotator` / `reference.WithRowAnnotator` for
-  information with no metadata counterpart. The acceptance demo passed on
-  Omni 2026.r1-beta (`TestIntegrationSeekabilityAnnotationOnOmni`:
-  shard-range query renders `seekable_key_size: 2/2` under optimizer
-  version 6 and `1/2` under version 8; the per-shard rewrite stays `2/2`
-  on both). The downstream prototype and its tests remain available in commit
-  `7b5d032`; they were removed from the active CLI on 2026-07-12 because the
-  external workspace replacement made every GitHub Actions job fail on a
-  fresh runner.
-- [ ] **Upstream the spannerplan RowAnnotator hook before restoring family
+- [ ] **Upstream the spannerplan `RowAnnotator` hook before restoring family
   annotations.** The seekability flag now uses a private plan clone with the
-  stock renderer and needs no hook. Family labels still need an additive row
-  hook. Restore their prototype from commit `7b5d032` only with standalone
-  dependency closure; align released module requirements and add `GOWORK=off`
-  CI coverage before publishing that surface.
-
+  stock renderer and needs no hook, whereas family labels still need the
+  additive row hook (`plantree.WithRowAnnotator` /
+  `reference.WithRowAnnotator`). Restore their prototype from commit
+  `7b5d032` only with standalone dependency closure, aligned released module
+  requirements, and passing `GOWORK=off` standalone-build checks
+  (`mise run check-standalone-builds`).
 - [ ] **Restore operator-family annotations in rendered reports after the
   dependency gate above.** The validated `plan-report --annotate families`
   prototype renders
@@ -255,14 +286,13 @@ are out of scope.
 
 ## Dependencies And Infrastructure
 
-- [ ] **Migrate the tools module to spanemuboost v0.4.4 and testcontainers
-  v0.42.0.** `cmd/spanner-query-gen` already uses that pair and the updated
-  `github.com/moby/moby` `WithConfigModifier` callback type. `tools` still pins
-  the known-good spanemuboost v0.4.0 / testcontainers v0.40.0 pair; coordinate
-  its migration with the developer probes that depend on it.
-- [ ] **Propose a runtime image/digest API in spanemuboost.** v0.4.0 exposes
-  `RuntimePlatform` but no resolved image or digest, so plan-report backend
-  identity stays `not_recorded` unless supplied manually.
+- [ ] **Decide how attached Omni integration tests should clean up their
+  random databases.** [Issue #30](https://github.com/apstndb/spanalyzer/issues/30)
+  also covered `plan-report`, which already retains databases by default and
+  supports [opt-in cleanup](cmd/spanner-query-gen/README.md#usage). The
+  generated-query and operator-family tests still request random databases
+  on a shared endpoint. Verify the chosen test policy after both success and
+  failure, including continued access to a pre-existing database.
 - [ ] **Consider surfacing testcontainers Docker-host discovery failures as
   errors instead of panics** (spanemuboost propagates the
   `rootless Docker not found` panic from `MustExtractDockerHost`; a wrapped
