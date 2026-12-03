@@ -30,9 +30,9 @@ func buildInspectionPlan(config querygen.QueryCodegenConfig, baseDir string) ins
 		isQuery := i < len(config.Queries)
 		if target.PlanningError == "" {
 			if isQuery {
-				valid.Queries = append(valid.Queries, config.Queries[i])
+				valid.Queries = append(valid.Queries, config.QueryForInspection(i))
 			} else {
-				valid.Writes = append(valid.Writes, config.Writes[i-len(config.Queries)])
+				valid.Writes = append(valid.Writes, config.WriteForInspection(i-len(config.Queries)))
 			}
 			continue
 		}
@@ -43,10 +43,10 @@ func buildInspectionPlan(config querygen.QueryCodegenConfig, baseDir string) ins
 		one.Queries, one.Writes = nil, nil
 		scope := "query"
 		if isQuery {
-			one.Queries = []querygen.QueryCodegenQuery{config.Queries[i]}
+			one.Queries = []querygen.QueryCodegenQuery{config.QueryForInspection(i)}
 		} else {
 			scope = "write"
-			one.Writes = []querygen.QueryCodegenWrite{config.Writes[i-len(config.Queries)]}
+			one.Writes = []querygen.QueryCodegenWrite{config.WriteForInspection(i - len(config.Queries))}
 		}
 		_, typedErr := querygen.BuildQueryCodegenPlan(one, baseDir)
 		cause := errors.New(target.PlanningError)

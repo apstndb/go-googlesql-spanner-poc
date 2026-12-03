@@ -94,6 +94,7 @@ func (a *QueryCodegenSpannerExternalDatasetAccess) UnmarshalYAML(unmarshal func(
 }
 
 type QueryCodegenQuery struct {
+	position       declarationPosition
 	Name           string                     `json:"name" yaml:"name"`
 	Kind           string                     `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Catalog        string                     `json:"catalog" yaml:"catalog"`
@@ -150,6 +151,7 @@ type QueryCodegenVetDisable struct {
 }
 
 type QueryCodegenWrite struct {
+	position     declarationPosition
 	Name         string                    `json:"name" yaml:"name"`
 	Catalog      string                    `json:"catalog" yaml:"catalog"`
 	Table        string                    `json:"table" yaml:"table"`

@@ -33,12 +33,43 @@ func ExpandPlanReportQueries(queries []QueryCodegenPlanQuery) []QueryCodegenPlan
 	return out
 }
 
+// Zero denotes a target still in its original slice. Selection records its
+// one-based position so diagnostics can report the original zero-based index.
+type declarationPosition int
+
+func (p declarationPosition) index(fallback int) int {
+	if p == 0 {
+		return fallback
+	}
+	return int(p) - 1
+}
+
+// QueryForInspection copies a query with its declaration position intact
+// for use in a filtered or single-target plan.
+func (c QueryCodegenConfig) QueryForInspection(i int) QueryCodegenQuery {
+	q := c.Queries[i]
+	if q.position == 0 {
+		q.position = declarationPosition(i + 1)
+	}
+	return q
+}
+
+// WriteForInspection preserves the index in writes, independently of queries.
+func (c QueryCodegenConfig) WriteForInspection(i int) QueryCodegenWrite {
+	w := c.Writes[i]
+	if w.position == 0 {
+		w.position = declarationPosition(i + 1)
+	}
+	return w
+}
+
 // BuildQueryCodegenReportPlan resolves each configured query independently.
 // Unlike generation, reporting retains an invalid target so another query or
 // catalog can still be inspected. Public config-shape validation remains strict.
 func BuildQueryCodegenReportPlan(config QueryCodegenConfig, baseDir string) *QueryCodegenPlan {
 	plan := &QueryCodegenPlan{PlanVersion: 1}
-	for _, query := range config.Queries {
+	for i := range config.Queries {
+		query := config.QueryForInspection(i)
 		one := config
 		one.Queries, one.Writes = []QueryCodegenQuery{query}, nil
 		one.Schemas = reportPlanSchemas(config.Schemas, query.Catalog, query.Federated.SpannerSource)
@@ -52,7 +83,8 @@ func BuildQueryCodegenReportPlan(config QueryCodegenConfig, baseDir string) *Que
 		}
 		plan.Queries = append(plan.Queries, resolved.Queries...)
 	}
-	for _, write := range config.Writes {
+	for i := range config.Writes {
+		write := config.WriteForInspection(i)
 		one := config
 		one.Queries, one.Writes = nil, []QueryCodegenWrite{write}
 		one.Schemas = reportPlanSchemas(config.Schemas, write.Catalog)

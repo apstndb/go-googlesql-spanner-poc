@@ -282,3 +282,43 @@ queries:
 		})
 	}
 }
+
+func TestInspectionUsesDeclaredTargetIndexes(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "schema.sql"), "CREATE TABLE T (Id INT64 NOT NULL) PRIMARY KEY (Id)")
+	path := filepath.Join(dir, "querygen.yaml")
+	writeTestFile(t, path, `version: v1alpha
+go: {package: db}
+emit: {spanner: {dml: true}}
+catalogs:
+- {name: app, kind: spanner, ddl: schema.sql}
+queries:
+- {name: Bad, catalog: app, kind: sql, sql: SELECT Missing FROM T, result: {struct: BadRow}}
+- {name: First, catalog: app, kind: sql, sql: SELECT Id FROM T, result: {struct: Bar}}
+- {name: Self, catalog: app, kind: sql, sql: SELECT Id FROM T, result: {struct: Self}}
+- {name: Bar, catalog: app, kind: sql, sql: SELECT Id FROM T, result: {struct: BarRow}}
+- {name: CrossDML, catalog: app, kind: sql, sql: SELECT Id FROM T, result: {struct: CrossDMLRow}}
+writes:
+- {name: BadWrite, catalog: app, table: Missing, operation: delete, input: MissingInput}
+- {name: Local, catalog: app, table: T, operation: delete, input: LocalDML}
+- {name: Cross, catalog: app, table: T, operation: delete, input: CrossInput}
+`)
+	for _, command := range []string{"vet", "explain-plan"} {
+		t.Run(command, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			if err := run([]string{command, "--config", path, "--output", "json"}, &out, &stderr); err == nil {
+				t.Fatal("expected conflicting targets to fail inspection")
+			}
+			for _, want := range []string{
+				"queries[2] (Self) function and queries[2] (Self) result struct",
+				"writes[1] (Local) input struct and writes[1] (Local) dml constant",
+				"queries[1] (First) result struct and queries[3] (Bar) function",
+				"queries[4] (CrossDML) function and writes[2] (Cross) dml constant",
+			} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("missing %q in %s", want, &out)
+				}
+			}
+		})
+	}
+}

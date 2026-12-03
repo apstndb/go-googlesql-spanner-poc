@@ -210,7 +210,7 @@ func resolveGeneration(config QueryCodegenConfig, baseDir string, mode resolutio
 				continue
 			}
 		}
-		item, err := resolveGenerationQuery(schemas, baseDir, query, i)
+		item, err := resolveGenerationQuery(schemas, baseDir, query, query.position.index(i))
 		if err == nil {
 			err = r.acceptQuery(item, mode)
 		}
@@ -227,7 +227,7 @@ func resolveGeneration(config QueryCodegenConfig, baseDir string, mode resolutio
 		}
 		spec, err := resolveWriteSpec(schemas, write, baseDir)
 		if err == nil {
-			spec.Index = i
+			spec.Index = write.position.index(i)
 			err = r.acceptWrite(spec, keepGoing)
 		}
 		if err != nil {

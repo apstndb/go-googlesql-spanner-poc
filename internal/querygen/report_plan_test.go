@@ -2,6 +2,7 @@ package querygen
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -60,5 +61,28 @@ queries:
 `))
 	if err != nil || len(config.Queries) != 1 || config.Queries[0].Result != "row_count" {
 		t.Fatalf("DML config = %#v, %v", config, err)
+	}
+}
+
+func TestReportPlanPreservesIsolatedDeclarationIndexes(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "schema.sql"), "CREATE TABLE T (Id INT64 NOT NULL) PRIMARY KEY (Id)")
+	config := QueryCodegenConfig{
+		Package: "db", Schemas: []QueryCodegenSchema{{Name: "app", Dialect: "spanner", DDL: "schema.sql"}},
+		Queries: []QueryCodegenQuery{
+			{Name: "Good", Catalog: "app", SQL: "SELECT Id FROM T"},
+			{Name: "Self", Catalog: "app", SQL: "SELECT Id FROM T", ResultStruct: "Self"},
+		},
+		Writes: []QueryCodegenWrite{
+			{Name: "GoodWrite", Catalog: "app", Table: "T", Operation: "delete", Methods: []string{"dml"}},
+			{Name: "BadWrite", Catalog: "app", Table: "T", Operation: "delete", InputStruct: "BadWriteDML", Methods: []string{"dml"}},
+		},
+	}
+	plan := BuildQueryCodegenReportPlan(config, dir)
+	for i, want := range []string{"", "queries[1] (Self)", "", "writes[1] (BadWrite)"} {
+		message := plan.Queries[i].PlanningError
+		if want == "" && message != "" || want != "" && !strings.Contains(message, want) {
+			t.Errorf("target %d: error %q, want %q", i, message, want)
+		}
 	}
 }
