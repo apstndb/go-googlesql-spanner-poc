@@ -435,6 +435,31 @@ Usage of spanner-query-gen plan-contract-schema:
         schema output format: json or yaml (default "json")
 ```
 
+### SQL extraction provenance
+
+Pass a config-relative `--extraction-manifest FILE` to display caller-supplied SQL origins and unanalysed source ranges in Markdown, full JSON/YAML, and summary reports. Obtain each expanded `target_id` and `sql_sha256` from a report for the same configuration and comparison options. Origins may reference any expanded report target that carries concrete SQL, including `external_query` inner targets (`query/<Name>#inner`) and DML write targets (`write/<Name>`). Mutation-only writes have no SQL. For example, this manifest declares a replacement in the query `SELECT 1 AS value`:
+
+```json
+{
+  "version": "v1alpha1",
+  "origins": [{
+    "target_id": "query/GetLiteral",
+    "sql_sha256": "b8ccac726e885e4bae2a0596e87cc88c5113c16e87c3bdec2ffb0e09e49cb29e",
+    "source": "app/store.go",
+    "lines": {"start": 18, "end": 22},
+    "fidelity": "substituted",
+    "reason": "Dynamic projection replaced by a literal"
+  }],
+  "unanalysed": [{
+    "source": "app/store.go",
+    "lines": {"start": 23, "end": 27},
+    "reason": "Projection chosen at runtime"
+  }]
+}
+```
+
+Use `verbatim`, `enumerated`, or `substituted` for fidelity. A substitution requires a reason. Source names are logical relative paths. Lines are 1-based and inclusive and may include surrounding non-SQL code. Omit `lines` to identify the whole source. A gap can be reported without any SQL target. The command verifies the target and SQL digest, records the manifest digest, and never opens the declared source paths. A passing plan contract applies to the concrete SQL submitted. Fidelity and gaps remain caller attestations; a missing entry provides no coverage information. Existing target counts and contract evaluations retain their meanings.
+
 Current `plan-report --help` output:
 
 ```text
@@ -455,6 +480,8 @@ Usage of spanner-query-gen plan-report:
         experimental plan contracts YAML file
   -drop-created-databases
         drop databases created by this command when closing clients; default retains random databases on attached endpoints
+  -extraction-manifest string
+        config-relative JSON file of caller-declared SQL origins and unanalysed source ranges
   -format string
         spannerplan tree format: current, traditional, or compact (default "current")
   -index-compare string

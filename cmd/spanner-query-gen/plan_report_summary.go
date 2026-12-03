@@ -16,6 +16,7 @@ type planReportSummary struct {
 	Backend                string                         `json:"backend"`
 	CreatedDatabaseCleanup string                         `json:"created_database_cleanup,omitempty"`
 	Input                  planReportInput                `json:"input"`
+	Extraction             *extractionEvidence            `json:"extraction,omitempty"`
 	PlanSource             planReportSummarySource        `json:"plan_source"`
 	BackendIdentity        planReportBackendIdentity      `json:"backend_identity"`
 	Normalization          planReportNormalization        `json:"normalization"`
@@ -67,6 +68,7 @@ type planReportSummaryVariant struct {
 
 func summarizePlanReport(report planReport) planReportSummary {
 	summary := planReportSummary{
+		Extraction:             report.Extraction,
 		IndexComparisonTarget:  report.IndexComparisonTarget,
 		ReportVersion:          planReportSummaryVersionV1Alpha,
 		Status:                 report.Status,
