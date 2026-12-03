@@ -11,7 +11,7 @@ import (
 
 // AccessPathNormalizationVersion identifies the mutable normalized access-path
 // contract. It does not imply that backend expression spellings are stable.
-const AccessPathNormalizationVersion = "v1alpha.3"
+const AccessPathNormalizationVersion = "v1alpha.4"
 
 // ScanTarget supplies schema facts without coupling this module to an analyzer
 // or DDL parser. Unknown targets retain empty schema facts rather than guessing.
@@ -135,6 +135,7 @@ func NormalizeAccessPaths(plan *spannerpb.QueryPlan, targets []ScanTarget) []Acc
 			}
 		}
 	}
+	provenance := newReferenceProvenance(nodes, byIndex)
 	out := make([]AccessPath, 0)
 	for _, scan := range nodes {
 		if !isAccessScan(scan) {
@@ -238,7 +239,9 @@ func NormalizeAccessPaths(plan *spannerpb.QueryPlan, targets []ScanTarget) []Acc
 		for _, group := range []*[]ScanCondition{&path.SeekConditions, &path.ResidualConditions, &path.TimestampConditions, &path.SearchConditions} {
 			sort.SliceStable(*group, func(i, j int) bool { return (*group)[i].Index < (*group)[j].Index })
 		}
-		path.SeekKeyPredicates = seekKeyPredicates(path.SeekConditions, byIndex, bindings, path.KeyColumns)
+		scanIndex := scan.GetIndex()
+		upstream := func(variable string) bool { return provenance.upstreamOf(variable, scanIndex) }
+		path.SeekKeyPredicates = seekKeyPredicates(path.SeekConditions, byIndex, bindings, path.KeyColumns, upstream)
 		path.LeadingEqualityPrefix = leadingEqualityPrefix(path)
 		path.SeekColumns = combinedConditionColumns(path.SeekConditions)
 		path.ResidualColumns = combinedConditionColumns(path.ResidualConditions)

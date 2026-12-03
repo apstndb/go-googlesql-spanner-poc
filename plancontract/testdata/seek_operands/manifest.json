@@ -1,0 +1,68 @@
+{
+  "description": "Raw PLAN-mode QueryPlans (protojson, compacted) captured from a local Spanner Omni runtime for seek-condition operand classification. Each SQL ran with the @{OPTIMIZER_VERSION=9} statement hint and typed parameters.",
+  "captured": "2026-12-03",
+  "runtime": {
+    "product": "Spanner Omni",
+    "image": "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.3@sha256:e1ee15b1b1f9e2f32ce9b9935998ce96f584ef60d3abe550d67dbc2a5eca521b",
+    "optimizer_version": 9,
+    "query_mode": "PLAN"
+  },
+  "ddl": [
+    "CREATE TABLE TestGroups (G STRING(MAX) NOT NULL, Kind STRING(MAX) NOT NULL, Token STRING(MAX), Flag STRING(MAX)) PRIMARY KEY(G)",
+    "CREATE TABLE Entries (G STRING(MAX) NOT NULL, Kind STRING(MAX) NOT NULL, Item STRING(MAX) NOT NULL, Seq INT64 NOT NULL) PRIMARY KEY(G,Kind,Item,Seq)",
+    "CREATE TABLE Notes (Bucket INT64 NOT NULL, Id INT64 NOT NULL, Txt STRING(MAX)) PRIMARY KEY(Bucket,Id)",
+    "CREATE TABLE Dictionary (Code STRING(MAX) NOT NULL, Label STRING(MAX)) PRIMARY KEY(Code)",
+    "CREATE TABLE Products (Zone INT64 NOT NULL, Id INT64 NOT NULL, Code STRING(MAX) NOT NULL, Rank INT64 NOT NULL) PRIMARY KEY(Zone,Id)",
+    "CREATE INDEX ByZoneCode ON Products(Zone,Code)"
+  ],
+  "cases": [
+    {
+      "file": "correlated-outer-guard.json",
+      "sql": "SELECT grp.G,ARRAY(SELECT e.Seq FROM Entries e WHERE e.G=grp.G AND grp.Kind='a') AS entries FROM TestGroups grp WHERE grp.G=@g"
+    },
+    {
+      "file": "correlated-two-guards.json",
+      "sql": "SELECT grp.G,ARRAY(SELECT e.Seq FROM Entries e WHERE e.G=grp.G AND e.Kind=grp.Kind AND grp.Token='a' AND grp.Flag='b') AS entries FROM TestGroups grp WHERE grp.G=@g"
+    },
+    {
+      "file": "correlated-range-and-guard.json",
+      "sql": "SELECT grp.G,ARRAY(SELECT e.Seq FROM Entries e WHERE e.G=grp.G AND e.Kind=grp.Kind AND e.Item>grp.Token AND grp.Flag='b') AS entries FROM TestGroups grp WHERE grp.G=@g"
+    },
+    {
+      "file": "correlated-baseline.json",
+      "sql": "SELECT grp.G,ARRAY(SELECT e.Seq FROM Entries e WHERE e.G=grp.G AND e.Kind=grp.Kind) AS entries FROM TestGroups grp WHERE grp.G=@g"
+    },
+    {
+      "file": "apply-nobatch-outer-guard.json",
+      "sql": "SELECT e.Seq FROM TestGroups grp JOIN@{JOIN_METHOD=APPLY_JOIN,FORCE_JOIN_ORDER=TRUE,BATCH_MODE=FALSE} Entries e ON e.G=grp.G AND grp.Kind='a' WHERE grp.G=@g"
+    },
+    {
+      "file": "apply-batch-outer-guard.json",
+      "sql": "SELECT e.Seq FROM TestGroups grp JOIN@{JOIN_METHOD=APPLY_JOIN,FORCE_JOIN_ORDER=TRUE,BATCH_MODE=TRUE} Entries e ON e.G=grp.G AND grp.Kind='a' WHERE grp.G=@g"
+    },
+    {
+      "file": "apply-batch-two-keys-guard.json",
+      "sql": "SELECT e.Seq FROM TestGroups grp JOIN@{JOIN_METHOD=APPLY_JOIN,FORCE_JOIN_ORDER=TRUE,BATCH_MODE=TRUE} Entries e ON e.G=grp.G AND e.Kind=grp.Kind AND grp.Flag IS NOT NULL WHERE grp.G=@g"
+    },
+    {
+      "file": "apply-batch-products.json",
+      "sql": "SELECT d.Label,p.Rank FROM Dictionary d JOIN@{JOIN_METHOD=APPLY_JOIN,FORCE_JOIN_ORDER=TRUE} Products p ON p.Code=d.Code WHERE p.Zone=@z AND d.Code!='0000'"
+    },
+    {
+      "file": "exclusion-after-range.json",
+      "sql": "SELECT Id FROM Notes WHERE Bucket=@b AND Id<=@hi AND Id!=@skip"
+    },
+    {
+      "file": "exclusion-unbounded.json",
+      "sql": "SELECT Id FROM Notes WHERE Bucket=@b AND Id!=@skip"
+    },
+    {
+      "file": "exclusion-ltgt.json",
+      "sql": "SELECT Id FROM Notes WHERE Bucket=@b AND Id>=@lo AND Id<>@skip"
+    },
+    {
+      "file": "exclusion-two-cols.json",
+      "sql": "SELECT Id FROM Notes WHERE Bucket=@b AND Id<=@hi AND Id!=Bucket"
+    }
+  ]
+}

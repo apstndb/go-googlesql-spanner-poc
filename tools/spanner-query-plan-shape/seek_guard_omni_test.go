@@ -93,9 +93,24 @@ func TestIntegrationSeekGuardAndRangeOnOmni(t *testing.T) {
 					if p.LeadingEqualityPrefix == nil || *p.LeadingEqualityPrefix != 2 {
 						t.Fatalf("digest lookup classification: %+v", p.SeekKeyPredicates)
 					}
-				case "outer-guard":
-					if p.LeadingEqualityPrefix != nil {
-						t.Fatalf("outer reference received a known equality prefix: %+v", p.SeekKeyPredicates)
+				case "apply-batch", "outer-guard", "two-guards", "range-and-guard", "full-key":
+					// Outer-only guards have an upstream producer and do not
+					// constrain keys. Kinds are literals so that this file
+					// does not need a newer plancontract than the pinned one.
+					want := map[string]int64{"apply-batch": 1, "outer-guard": 1, "two-guards": 2, "range-and-guard": 2, "full-key": 4}[c.name]
+					guards := 0
+					for _, k := range p.SeekKeyPredicates {
+						if k.Kind == "outer_guard" {
+							guards++
+						}
+					}
+					if p.LeadingEqualityPrefix == nil || *p.LeadingEqualityPrefix != want || guards == 0 {
+						t.Fatalf("outer guard classification: %+v", p.SeekKeyPredicates)
+					}
+				case "exclusion":
+					last := p.SeekKeyPredicates[len(p.SeekKeyPredicates)-1]
+					if last.Kind != "exclusion" || last.Column != "Id" || p.LeadingEqualityPrefix == nil || *p.LeadingEqualityPrefix != 1 {
+						t.Fatalf("exclusion classification: %+v", p.SeekKeyPredicates)
 					}
 				}
 				if c.name == "apply-batch" && (len(p.SeekConditions) != 1 || !strings.Contains(p.SeekConditions[0].Expression, "$batched_")) {

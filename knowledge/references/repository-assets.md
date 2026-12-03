@@ -21,6 +21,9 @@ asset_families:
       - plancontract/planvocab/catalog.json
       - plancontract/planvocab/catalog_source.json
       - plancontract/planvocab/testdata/fixture_plans.json
+  - id: plan-contract-fixtures
+    paths:
+      - plancontract/testdata/seek_operands/*.json
   - id: information-schema-catalog
     paths:
       - information_schema_manifest.json
@@ -100,6 +103,14 @@ generated [`catalog.json`](../../plancontract/planvocab/catalog.json), and the
 generated [`fixture_plans.json`](../../plancontract/planvocab/testdata/fixture_plans.json)
 mirror. The source catalog's `info.local_evidence` list remains the authority
 for hashed catalog provenance; this inventory does not replace it.
+
+## Plan-contract fixtures
+
+[`seek_operands`](../../plancontract/testdata/seek_operands/) retains raw
+Spanner Omni `PLAN` query plans that pin seek-condition operand
+classification in `plancontract` tests. Its
+[`manifest.json`](../../plancontract/testdata/seek_operands/manifest.json)
+records the runtime image, optimizer version, DDL, and SQL of each plan.
 
 ## OKF publication contract
 
