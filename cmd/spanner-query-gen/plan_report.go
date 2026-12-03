@@ -37,6 +37,7 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("spanner-query-gen plan-report", flag.ContinueOnError)
 	fs.SetOutput(flagOutput(args, stdout, stderr))
 	configPath := fs.String("config", "spanner-query-gen.yaml", "query code generation config file")
+	extractionFile := fs.String("extraction-manifest", "", "config-relative JSON file of caller-declared SQL origins and unanalysed source ranges")
 	seekTarget := fs.String("seek-compare", "", "compare SEEKABLE_KEY_SIZE for one registered query name or target ID")
 	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered SELECT")
 	indexTable := fs.String("index-table", "", "table name or alias to vary for --index-compare on a join")
@@ -168,6 +169,10 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
+	extraction, err := readExtractionManifest(baseDir, *extractionFile, config, plan)
+	if err != nil {
+		return err
+	}
 	report, err := buildPlanReport(context.Background(), config, plan, baseDir, planReportOptions{
 		SeekComparison:        seekComparison,
 		MutationInputs:        mutationInputs,
@@ -190,6 +195,7 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	report.Extraction = extraction
 	report.IndexComparisonTarget = *indexTarget
 	report.Input.ConfigSHA256 = configDigest
 	report.Input.MutationFactsSHA256 = mutationInputDigests["facts"]
@@ -302,6 +308,7 @@ type planReport struct {
 	Backend                string                         `json:"backend" yaml:"backend"`
 	CreatedDatabaseCleanup string                         `json:"created_database_cleanup,omitempty" yaml:"created_database_cleanup,omitempty"`
 	Input                  planReportInput                `json:"input" yaml:"input"`
+	Extraction             *extractionEvidence            `json:"extraction,omitempty" yaml:"extraction,omitempty"`
 	PlanSource             planReportPlanSource           `json:"plan_source" yaml:"plan_source"`
 	BackendIdentity        planReportBackendIdentity      `json:"backend_identity" yaml:"backend_identity"`
 	Normalization          planReportNormalization        `json:"normalization" yaml:"normalization"`
@@ -600,31 +607,8 @@ func buildPlanReportWithAnalyzer(ctx context.Context, config querygen.QueryCodeg
 
 	targets := 0
 	for _, query := range querygen.ExpandPlanReportQueries(plan.Queries) {
-		configQuery := configQueries[query.Name]
-		catalog := query.Catalog
-		sql := query.SQL
-		params := query.Params
-		scope := "query"
-		if query.ReportScope != "" {
-			scope = query.ReportScope
-		}
-		if !planReportFederatedQueryIsZero(configQuery.Federated) {
-			catalog = configQuery.Federated.SpannerSource
-			sql = configQuery.Federated.InnerSQL
-			params = planReportScopedParams(params, "inner")
-			scope = "external_query.inner"
-		}
-		reportQuery := planReportQuery{
-			Variant:   query.ReportVariant,
-			TargetID:  planReportVariantTargetID(query.Name, scope, query.ReportVariant, query.ReportVariantCanonical),
-			Name:      query.Name,
-			Catalog:   catalog,
-			Scope:     scope,
-			Kind:      query.Kind,
-			Status:    "pending",
-			SQL:       sql,
-			SQLSHA256: planReportDigest(sql),
-		}
+		reportQuery, params := initialReportQuery(query, configQueries[query.Name])
+		catalog, sql, scope := reportQuery.Catalog, reportQuery.SQL, reportQuery.Scope
 		if opts.SeekComparison != nil && query.ReportVariant != nil {
 			if size, ok := opts.SeekComparison.sizesByLabel[query.ReportVariant.Label]; ok {
 				reportQuery.SeekComparison = &planReportSeekComparison{
@@ -1067,6 +1051,34 @@ func queryCodegenSchemasByName(schemas []querygen.QueryCodegenSchema) map[string
 		out[schema.Name] = schema
 	}
 	return out
+}
+
+func initialReportQuery(query querygen.QueryCodegenPlanQuery, configQuery querygen.QueryCodegenQuery) (planReportQuery, []querygen.QueryCodegenParam) {
+	catalog := query.Catalog
+	sql := query.SQL
+	params := query.Params
+	scope := "query"
+	if query.ReportScope != "" {
+		scope = query.ReportScope
+	}
+	if !planReportFederatedQueryIsZero(configQuery.Federated) {
+		catalog = configQuery.Federated.SpannerSource
+		sql = configQuery.Federated.InnerSQL
+		params = planReportScopedParams(params, "inner")
+		scope = "external_query.inner"
+	}
+	reportQuery := planReportQuery{
+		Variant:   query.ReportVariant,
+		TargetID:  planReportVariantTargetID(query.Name, scope, query.ReportVariant, query.ReportVariantCanonical),
+		Name:      query.Name,
+		Catalog:   catalog,
+		Scope:     scope,
+		Kind:      query.Kind,
+		Status:    "pending",
+		SQL:       sql,
+		SQLSHA256: planReportDigest(sql),
+	}
+	return reportQuery, params
 }
 
 func planReportTargetID(queryName, scope string) string {
@@ -1621,6 +1633,9 @@ func writePlanReportMarkdown(w io.Writer, report planReport) error {
 	fmt.Fprintf(&b, "- Render mode: `%s`\n", strings.ToLower(report.RenderMode))
 	fmt.Fprintf(&b, "- Contract evaluation mode: `%s`\n", report.ContractEvalMode)
 	fmt.Fprintf(&b, "- Included targets: `%d`\n\n", report.TargetSummary.IncludedCount)
+	if report.Extraction != nil {
+		report.Extraction.markdown(&b)
+	}
 	if len(report.Warnings) > 0 {
 		fmt.Fprintf(&b, "## Warnings\n\n")
 		for _, warning := range report.Warnings {

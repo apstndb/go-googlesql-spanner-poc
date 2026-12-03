@@ -3659,6 +3659,161 @@
         "drop_created"
       ]
     },
+    "extraction": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "origins"
+          ]
+        },
+        {
+          "required": [
+            "unanalysed"
+          ]
+        }
+      ],
+      "properties": {
+        "attestation": {
+          "const": "caller"
+        },
+        "manifest_sha256": {
+          "description": "Digest of the supplied manifest bytes.",
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "origins": {
+          "items": {
+            "additionalProperties": false,
+            "if": {
+              "properties": {
+                "fidelity": {
+                  "const": "substituted"
+                }
+              }
+            },
+            "properties": {
+              "fidelity": {
+                "description": "Caller-declared fidelity.",
+                "enum": [
+                  "verbatim",
+                  "enumerated",
+                  "substituted"
+                ]
+              },
+              "lines": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "start": {
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "type": "object"
+              },
+              "reason": {
+                "description": "Extraction note.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "source": {
+                "description": "Logical source path.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "sql_sha256": {
+                "description": "Digest of the report SQL.",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "target_id": {
+                "description": "Expanded report target.",
+                "minLength": 1,
+                "pattern": "^(query|write)/[A-Za-z_][A-Za-z0-9_]*(/variant/[A-Za-z0-9_-]+)?(#inner)?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "target_id",
+              "sql_sha256",
+              "fidelity",
+              "source"
+            ],
+            "then": {
+              "required": [
+                "reason"
+              ]
+            },
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "unanalysed": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "lines": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "start": {
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "type": "object"
+              },
+              "reason": {
+                "description": "Reason for missing coverage.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "source": {
+                "description": "Logical source path.",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "version": {
+          "const": "v1alpha1"
+        }
+      },
+      "required": [
+        "version",
+        "attestation",
+        "manifest_sha256"
+      ],
+      "type": "object"
+    },
     "format": {
       "description": "spannerplan tree format used for rendered plan text.",
       "enum": [

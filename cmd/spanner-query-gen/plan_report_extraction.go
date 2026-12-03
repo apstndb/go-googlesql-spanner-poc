@@ -1,0 +1,200 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"strings"
+	"unicode"
+
+	"github.com/apstndb/spanalyzer/internal/querygen"
+)
+
+// The extractor attests to locations and fidelity. Only target identity and the SQL digest
+// are checked locally. Gaps are independent of plan collection and contract outcomes.
+type extractionManifest struct {
+	Version    string      `json:"version"`
+	Origins    []sqlOrigin `json:"origins,omitempty"`
+	Unanalysed []sourceGap `json:"unanalysed,omitempty"`
+}
+
+type extractionEvidence struct {
+	extractionManifest
+	Attestation    string `json:"attestation"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+}
+
+type sourceLocation struct {
+	Source string       `json:"source"`
+	Lines  *sourceLines `json:"lines,omitempty"`
+}
+
+type sourceLines struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+type sqlOrigin struct {
+	sourceLocation
+	TargetID  string `json:"target_id"`
+	SQLSHA256 string `json:"sql_sha256"`
+	Fidelity  string `json:"fidelity"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type sourceGap struct {
+	sourceLocation
+	Reason string `json:"reason"`
+}
+
+func (l sourceLocation) validate() error {
+	if strings.TrimSpace(l.Source) != l.Source || l.Source == "" || l.Source == "." || !fs.ValidPath(l.Source) || strings.ContainsAny(l.Source, "\\:") || strings.IndexFunc(l.Source, unicode.IsControl) >= 0 {
+		return fmt.Errorf("source must be a relative logical path")
+	}
+	if l.Lines != nil && (l.Lines.Start < 1 || l.Lines.End < l.Lines.Start) {
+		return fmt.Errorf("invalid inclusive line range in %q", l.Source)
+	}
+	return nil
+}
+
+// encoding/json accepts duplicate members and case-insensitive struct fields.
+// Check every object before accepting a caller's attestation.
+func checkExtractionKeys(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok != json.Delim('{') && tok != json.Delim('[') {
+		return nil
+	}
+	var seen map[string]bool
+	if tok == json.Delim('{') {
+		seen = map[string]bool{}
+	}
+	for dec.More() {
+		if seen != nil {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := key.(string)
+			if !ok || strings.ToLower(name) != name || seen[name] {
+				return fmt.Errorf("duplicate or noncanonical extraction field %q", key)
+			}
+			seen[name] = true
+		}
+		if err := checkExtractionKeys(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
+}
+
+func readExtractionManifest(baseDir, file string, config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan) (*extractionEvidence, error) {
+	if file == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(resolveOutputPath(baseDir, file))
+	if err != nil {
+		return nil, err
+	}
+	var m extractionManifest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("extraction manifest: %w", err)
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return nil, fmt.Errorf("extraction manifest: expected one JSON document")
+	}
+	if err := checkExtractionKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
+		return nil, err
+	}
+	if m.Version != "v1alpha1" || len(m.Origins)+len(m.Unanalysed) == 0 {
+		return nil, fmt.Errorf("extraction manifest requires version v1alpha1 and at least one origin or unanalysed location")
+	}
+	queries := queryCodegenQueriesByName(config.Queries)
+	digests := map[string]string{}
+	for _, q := range querygen.ExpandPlanReportQueries(plan.Queries) {
+		target, _ := initialReportQuery(q, queries[q.Name])
+		if strings.TrimSpace(target.SQL) != "" {
+			digests[target.TargetID] = target.SQLSHA256
+		}
+	}
+	seen := map[string]bool{}
+	for _, o := range m.Origins {
+		if err := o.validate(); err != nil {
+			return nil, err
+		}
+		if seen[o.TargetID] {
+			return nil, fmt.Errorf("duplicate extraction target %q", o.TargetID)
+		}
+		seen[o.TargetID] = true
+		digest, ok := digests[o.TargetID]
+		if !ok || digest != o.SQLSHA256 {
+			return nil, fmt.Errorf("extraction target or SQL digest does not match: %q", o.TargetID)
+		}
+		if o.Reason != "" && strings.TrimSpace(o.Reason) == "" {
+			return nil, fmt.Errorf("empty extraction reason for %q", o.TargetID)
+		}
+		switch o.Fidelity {
+		case "verbatim", "enumerated":
+		case "substituted":
+			if strings.TrimSpace(o.Reason) == "" {
+				return nil, fmt.Errorf("substituted target %q requires a reason", o.TargetID)
+			}
+		default:
+			return nil, fmt.Errorf("invalid extraction fidelity %q", o.Fidelity)
+		}
+	}
+	for _, gap := range m.Unanalysed {
+		if err := gap.validate(); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(gap.Reason) == "" {
+			return nil, fmt.Errorf("unanalysed source %q requires a reason", gap.Source)
+		}
+	}
+	return &extractionEvidence{extractionManifest: m, Attestation: "caller", ManifestSHA256: planReportDigest(string(data))}, nil
+}
+
+func (l sourceLocation) String() string {
+	if l.Lines == nil {
+		return fmt.Sprintf("%q (whole source)", l.Source)
+	}
+	return fmt.Sprintf("%q lines %d–%d", l.Source, l.Lines.Start, l.Lines.End)
+}
+
+func (m extractionEvidence) markdown(b *strings.Builder) {
+	b.WriteString("## Caller-declared SQL extraction\n\n")
+	fmt.Fprintf(b, "Manifest SHA-256: `%s`\n\n", m.ManifestSHA256)
+	for _, o := range m.Origins {
+		fmt.Fprintf(b, "    %q: %s, %s", o.TargetID, o.Fidelity, o.sourceLocation)
+		if o.Reason != "" {
+			fmt.Fprintf(b, " (%q)", o.Reason)
+		}
+		b.WriteByte('\n')
+	}
+	for _, g := range m.Unanalysed {
+		fmt.Fprintf(b, "    Unanalysed: %s (%q)\n", g.sourceLocation, g.Reason)
+	}
+	b.WriteByte('\n')
+}
+
+func extractionSchema() map[string]interface{} {
+	pos := map[string]interface{}{"type": "integer", "minimum": 1}
+	lines := objectSchema([]interface{}{"start", "end"}, map[string]interface{}{"start": pos, "end": pos})
+	origin := objectSchema([]interface{}{"target_id", "sql_sha256", "fidelity", "source"}, map[string]interface{}{
+		"target_id": targetIDSchema("Expanded report target."), "sql_sha256": patternStringSchema("^[0-9a-f]{64}$", "Digest of the report SQL."),
+		"fidelity": enumSchema([]interface{}{"verbatim", "enumerated", "substituted"}, "Caller-declared fidelity."), "source": stringSchema("Logical source path."), "lines": lines, "reason": stringSchema("Extraction note.")})
+	origin["if"] = map[string]any{"properties": map[string]any{"fidelity": map[string]any{"const": "substituted"}}}
+	origin["then"] = map[string]any{"required": []string{"reason"}}
+	gap := objectSchema([]interface{}{"source", "reason"}, map[string]interface{}{"source": stringSchema("Logical source path."), "lines": lines, "reason": stringSchema("Reason for missing coverage.")})
+	schema := objectSchema([]interface{}{"version", "attestation", "manifest_sha256"}, map[string]interface{}{"attestation": map[string]interface{}{"const": "caller"}, "manifest_sha256": patternStringSchema("^[0-9a-f]{64}$", "Digest of the supplied manifest bytes."), "version": map[string]interface{}{"const": "v1alpha1"}, "origins": arraySchema(origin), "unanalysed": arraySchema(gap)})
+	schema["anyOf"] = []map[string]any{{"required": []string{"origins"}}, {"required": []string{"unanalysed"}}}
+	return schema
+}
