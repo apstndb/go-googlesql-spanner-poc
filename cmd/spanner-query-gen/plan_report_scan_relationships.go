@@ -119,13 +119,17 @@ type scanLineage struct {
 	nodes   map[int32]*spannerpb.PlanNode
 	parents map[int32][]*spannerpb.PlanNode
 	scans   map[int32]*planReportAccessPath
+	// producers maps a slot name to every relational node that declares it
+	// through a child link variable.
+	producers map[string][]int32
 }
 
 func newScanLineage(plan *spannerpb.QueryPlan, paths []planReportAccessPath) *scanLineage {
 	l := &scanLineage{
-		nodes:   make(map[int32]*spannerpb.PlanNode, len(plan.GetPlanNodes())),
-		parents: make(map[int32][]*spannerpb.PlanNode),
-		scans:   make(map[int32]*planReportAccessPath, len(paths)),
+		nodes:     make(map[int32]*spannerpb.PlanNode, len(plan.GetPlanNodes())),
+		parents:   make(map[int32][]*spannerpb.PlanNode),
+		scans:     make(map[int32]*planReportAccessPath, len(paths)),
+		producers: make(map[string][]int32),
 	}
 	for _, node := range plan.GetPlanNodes() {
 		if node == nil || node.GetIndex() < 0 || l.nodes[node.GetIndex()] != nil {
@@ -138,6 +142,9 @@ func newScanLineage(plan *spannerpb.QueryPlan, paths []planReportAccessPath) *sc
 			continue
 		}
 		for _, link := range node.GetChildLinks() {
+			if link.GetVariable() != "" {
+				l.producers[link.GetVariable()] = append(l.producers[link.GetVariable()], node.GetIndex())
+			}
 			if child := l.nodes[link.GetChildIndex()]; child.GetKind() == spannerpb.PlanNode_RELATIONAL {
 				l.parents[child.GetIndex()] = append(l.parents[child.GetIndex()], node)
 			}
@@ -283,6 +290,22 @@ func (l *scanLineage) traceOutput(node *spannerpb.PlanNode, slot string) (*planR
 		}
 		input, mapped := l.relationalInputs(node)
 		switch node.GetDisplayName() {
+		case "Cross Apply", "Distributed Cross Apply":
+			// An inner apply emits its input row extended by its Map row.
+			// A slot it does not declare passes through unchanged; a Batch or
+			// Map output renames one bare slot. Either way the slot is followed
+			// into the one side that contains its only producer.
+			if input == nil || mapped == nil {
+				return nil, ""
+			}
+			if link != nil {
+				if link.GetType() != "Batch" && link.GetType() != "Map" {
+					return nil, ""
+				}
+				slot = scalarSlotReference(l.nodes[link.GetChildIndex()])
+			}
+			node = l.producerSide(slot, node, input, mapped)
+			continue
 		case "Create Batch", "DataBlockToRow", "DataBlockToRowAdapter":
 			// Both batch conversions declare the slots they publish.
 			if link == nil || link.GetType() != "" || mapped != nil {
@@ -299,6 +322,33 @@ func (l *scanLineage) traceOutput(node *spannerpb.PlanNode, slot string) (*planR
 		node = input
 	}
 	return nil, ""
+}
+
+// producerSide returns input or mapped when the only producer of slot lies
+// in exactly that subtree, following unique relational parents upward. A
+// branch root shared with another parent, or linked twice by the apply, would
+// make the producer reachable from both sides, so it fails closed.
+func (l *scanLineage) producerSide(slot string, apply, input, mapped *spannerpb.PlanNode) *spannerpb.PlanNode {
+	producers := l.producers[slot]
+	if len(producers) != 1 {
+		return nil
+	}
+	seen := map[int32]bool{}
+	for node := l.nodes[producers[0]]; node != nil && !seen[node.GetIndex()]; {
+		seen[node.GetIndex()] = true
+		parents := l.parents[node.GetIndex()]
+		if len(parents) != 1 {
+			return nil
+		}
+		if node == input || node == mapped {
+			if input == mapped || parents[0] != apply {
+				return nil
+			}
+			return node
+		}
+		node = parents[0]
+	}
+	return nil
 }
 
 // The relevant wrappers preserve their single input's row columns. Avoid
