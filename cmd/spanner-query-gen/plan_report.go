@@ -531,7 +531,7 @@ func planReportNeedsRuntime(config querygen.QueryCodegenConfig, plan *querygen.Q
 		if query.PlanningError != "" || query.ReportSkipReason != "" {
 			continue
 		}
-		configQuery := configQueries[query.Name]
+		configQuery := planReportConfigQuery(configQueries, query)
 		catalog := query.Catalog
 		if !planReportFederatedQueryIsZero(configQuery.Federated) {
 			catalog = configQuery.Federated.SpannerSource
@@ -617,7 +617,7 @@ func buildPlanReportWithAnalyzer(ctx context.Context, config querygen.QueryCodeg
 
 	targets := 0
 	for _, query := range querygen.ExpandPlanReportQueries(plan.Queries) {
-		reportQuery, params := initialReportQuery(query, configQueries[query.Name])
+		reportQuery, params := initialReportQuery(query, planReportConfigQuery(configQueries, query))
 		catalog, sql, scope := reportQuery.Catalog, reportQuery.SQL, reportQuery.Scope
 		if opts.SeekComparison != nil && query.ReportVariant != nil {
 			if size, ok := opts.SeekComparison.sizesByLabel[query.ReportVariant.Label]; ok {
@@ -1131,6 +1131,16 @@ func planReportKnownOperatorFamily(family string) bool {
 
 func planContractPredefinedNames() []string {
 	return plancontract.PredefinedNames()
+}
+
+// planReportConfigQuery returns the configured query that owns a report
+// target. Queries and writes have separate namespaces, so a write target never
+// takes a same-name query's federated catalog, SQL, parameters or scope.
+func planReportConfigQuery(queries map[string]querygen.QueryCodegenQuery, query querygen.QueryCodegenPlanQuery) querygen.QueryCodegenQuery {
+	if query.ReportScope == "write" {
+		return querygen.QueryCodegenQuery{}
+	}
+	return queries[query.Name]
 }
 
 func queryCodegenQueriesByName(queries []querygen.QueryCodegenQuery) map[string]querygen.QueryCodegenQuery {

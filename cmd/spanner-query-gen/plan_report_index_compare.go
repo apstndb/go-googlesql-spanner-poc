@@ -151,7 +151,18 @@ func prepareIndexComparison(config querygen.QueryCodegenConfig, plan *querygen.Q
 		q.SQL, q.SQLSHA256 = variant.SQL, variant.SQLSHA256
 		queries = append(queries, q)
 	}
-	plan.Queries, plan.Writes = queries, nil
+	// FORCE_INDEX does not change a write's mutations. Keep the selected
+	// write's static mutation information for its variants; nothing here
+	// executes DML or measures commits.
+	var writes []querygen.QueryCodegenPlanWrite
+	if selected.ReportScope == "write" {
+		for _, write := range plan.Writes {
+			if write.Name == selected.Name {
+				writes = append(writes, write)
+			}
+		}
+	}
+	plan.Queries, plan.Writes = queries, writes
 	return nil
 }
 

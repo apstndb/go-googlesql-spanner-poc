@@ -120,7 +120,7 @@ func readExtractionManifest(baseDir, file string, config querygen.QueryCodegenCo
 	queries := queryCodegenQueriesByName(config.Queries)
 	digests := map[string]string{}
 	for _, q := range querygen.ExpandPlanReportQueries(plan.Queries) {
-		target, _ := initialReportQuery(q, queries[q.Name])
+		target, _ := initialReportQuery(q, planReportConfigQuery(queries, q))
 		if strings.TrimSpace(target.SQL) != "" {
 			digests[target.TargetID] = target.SQLSHA256
 		}

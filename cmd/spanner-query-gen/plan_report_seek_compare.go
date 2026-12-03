@@ -302,16 +302,17 @@ func selectComparisonQuery(config querygen.QueryCodegenConfig, plan *querygen.Qu
 			}
 		}
 		if selected.PlanningError == "" && operation != "update" && operation != "delete" {
+			if operation == "insert_or_update" {
+				// Report the public v1alpha spelling of the normalized operation.
+				operation = "upsert"
+			}
 			return nil, "", fmt.Errorf("comparison target %q: index comparison supports UPDATE and DELETE writes, not %q", target, operation)
 		}
 	}
 	if selected.PlanningError != "" {
 		return nil, "", fmt.Errorf("comparison target %q: %s", target, selected.PlanningError)
 	}
-	configQuery := queryCodegenQueriesByName(config.Queries)[selected.Name]
-	if selected.ReportScope == "write" {
-		configQuery = querygen.QueryCodegenQuery{}
-	}
+	configQuery := planReportConfigQuery(queryCodegenQueriesByName(config.Queries), *selected)
 	schema := queryCodegenSchemasByName(config.Schemas)[selected.Catalog]
 	if schema.Dialect != "spanner" || !planReportFederatedQueryIsZero(configQuery.Federated) {
 		return nil, "", fmt.Errorf("comparison target %q must use a Spanner GoogleSQL catalog", target)
