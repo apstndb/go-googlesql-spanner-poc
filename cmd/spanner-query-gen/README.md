@@ -561,11 +561,11 @@ In `plan-report` output, `outer_guard` (values supplied outside the scan) and `e
 
 Treat specific plan shapes as observations of a given schema, hint, and runtime rather than universal optimizer rules inferred from a predicate or uniqueness alone. On Omni `2026.r4-lts.3` (optimizer version 9), we observed:
 
-- **Forced outer base-table scan in an Apply join:** equality on a nullable column with a unique index remained in a residual condition with a non-batched `Cross Apply`, whereas a matched predicate on a non-unique index produced `Create Batch` and `BatchScan`.
+- **Apply join:** both plans forced `_BASE_TABLE` on the outer table. Equality on a nullable column indexed by a unique index remained a residual predicate and produced non-batched `Cross Apply`. The counterpart with a non-unique index produced `Create Batch` and `Batch Scan`.
 - **`MAX(Low)`:** an ascending index on `(Low, High)` produced an `IndexScan` and `Aggregate` without `Limit`, whereas `(Low DESC, High)` included a `Limit`.
 - **`ORDER BY Low DESC LIMIT 1`:** the ascending `(Low, High)` index used `Sort Limit`, whereas the descending `(Low DESC, High)` index used `Limit` without `Sort`.
 
-Recheck these shapes when changing schemas, hints, or optimizer versions. For frequent reverse-order reads, Google's documentation recommends an explicit index in the desired sort order. [Secondary indexes](https://docs.cloud.google.com/spanner/docs/secondary-indexes) | [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors)
+Recheck these shapes when changing schemas, hints, or optimizer versions. For frequent reverse-order reads, The Spanner documentation describes how an index in the desired sort order can make frequent reverse-order reads more efficient. [Secondary indexes](https://docs.cloud.google.com/spanner/docs/secondary-indexes) | [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors)
 
 A non-covering index can read each matching row twice, once in the index and once in the base table. We observed `SELECT Id, Seq, Payload FROM SampleItems WHERE Seq > @bound ORDER BY Seq` with the base table and `BySeq(Seq)` forced in turn on a 1,000-row table in the same read-only transaction on Omni `2026.r4-lts.3` (optimizer version 9), comparing 1% selectivity (`@bound = 990`, 10 rows) and 90% selectivity (`@bound = 100`, 900 rows) where `profile-compare` confirmed matching ordered results within each pair. See the [workload format](#compare-captured-profile-results) and [reproduction fixture](profile_capture_omni_test.go).
 
