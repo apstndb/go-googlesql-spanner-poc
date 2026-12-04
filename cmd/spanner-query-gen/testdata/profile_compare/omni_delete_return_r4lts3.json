@@ -1,0 +1,546 @@
+{
+ "bindings": {
+  "note": {
+   "type": {
+    "code": "STRING"
+   },
+   "value": "n"
+  }
+ },
+ "case_id": "notes",
+ "complete": true,
+ "mode": "PROFILE",
+ "result_set": {
+  "metadata": {
+   "rowType": {
+    "fields": [
+     {
+      "name": "Shard",
+      "type": {
+       "code": "INT64"
+      }
+     },
+     {
+      "name": "Id",
+      "type": {
+       "code": "INT64"
+      }
+     }
+    ]
+   },
+   "undeclaredParameters": {}
+  },
+  "rows": [
+   [
+    "1",
+    "10"
+   ],
+   [
+    "2",
+    "10"
+   ]
+  ],
+  "stats": {
+   "queryPlan": {
+    "planNodes": [
+     {
+      "kind": "RELATIONAL",
+      "displayName": "Apply Mutations",
+      "childLinks": [
+       {
+        "childIndex": 1
+       }
+      ],
+      "metadata": {
+       "execution_method": "Row",
+       "operation_type": "DELETE",
+       "table": "Logs"
+      },
+      "executionStats": {
+       "cpu_time": {
+        "total": "0.08",
+        "unit": "msecs"
+       },
+       "execution_summary": {
+        "num_executions": "1"
+       },
+       "latency": {
+        "total": "0.09",
+        "unit": "msecs"
+       },
+       "rows": {
+        "total": "2",
+        "unit": "rows"
+       }
+      }
+     },
+     {
+      "index": 1,
+      "kind": "RELATIONAL",
+      "displayName": "Serialize Result",
+      "childLinks": [
+       {
+        "childIndex": 2
+       },
+       {
+        "childIndex": 20
+       },
+       {
+        "childIndex": 21
+       },
+       {
+        "childIndex": 22
+       },
+       {
+        "childIndex": 23
+       }
+      ],
+      "metadata": {
+       "execution_method": "Row"
+      },
+      "executionStats": {
+       "cpu_time": {
+        "total": "0.06",
+        "unit": "msecs"
+       },
+       "execution_summary": {
+        "execution_end_timestamp": "1796352484.221343",
+        "execution_start_timestamp": "1796352484.221256",
+        "num_executions": "1"
+       },
+       "latency": {
+        "total": "0.06",
+        "unit": "msecs"
+       },
+       "rows": {
+        "total": "2",
+        "unit": "rows"
+       }
+      }
+     },
+     {
+      "index": 2,
+      "kind": "RELATIONAL",
+      "displayName": "Distributed Union",
+      "childLinks": [
+       {
+        "childIndex": 3
+       },
+       {
+        "childIndex": 17,
+        "type": "Split Range"
+       }
+      ],
+      "metadata": {
+       "distribution_table": "LogsByNote",
+       "execution_method": "Row",
+       "split_ranges_aligned": "false",
+       "subquery_cluster_node": "3"
+      },
+      "executionStats": {
+       "cpu_time": {
+        "total": "0.05",
+        "unit": "msecs"
+       },
+       "execution_summary": {
+        "execution_end_timestamp": "1796352484.221343",
+        "execution_start_timestamp": "1796352484.221256",
+        "num_executions": "1"
+       },
+       "latency": {
+        "total": "0.05",
+        "unit": "msecs"
+       },
+       "remote_calls": {
+        "total": "0",
+        "unit": "calls"
+       },
+       "rows": {
+        "total": "2",
+        "unit": "rows"
+       }
+      }
+     },
+     {
+      "index": 3,
+      "kind": "RELATIONAL",
+      "displayName": "Distributed Union",
+      "childLinks": [
+       {
+        "childIndex": 4
+       }
+      ],
+      "metadata": {
+       "call_type": "Local",
+       "execution_method": "Row",
+       "subquery_cluster_node": "4"
+      },
+      "executionStats": {
+       "cpu_time": {
+        "total": "0.04",
+        "unit": "msecs"
+       },
+       "execution_summary": {
+        "execution_end_timestamp": "1796352484.221343",
+        "execution_start_timestamp": "1796352484.221263",
+        "num_executions": "1"
+       },
+       "latency": {
+        "total": "0.04",
+        "unit": "msecs"
+       },
+       "remote_calls": {
+        "total": "0",
+        "unit": "calls"
+       },
+       "rows": {
+        "total": "2",
+        "unit": "rows"
+       }
+      }
+     },
+     {
+      "index": 4,
+      "kind": "RELATIONAL",
+      "displayName": "Filter Scan",
+      "childLinks": [
+       {
+        "childIndex": 5
+       },
+       {
+        "childIndex": 16,
+        "type": "Residual Condition"
+       }
+      ],
+      "metadata": {
+       "execution_method": "Row",
+       "seekable_key_size": "0"
+      },
+      "executionStats": {
+       "cpu_time": {
+        "total": "0.04",
+        "unit": "msecs"
+       },
+       "execution_summary": {
+        "execution_end_timestamp": "1796352484.221343",
+        "execution_start_timestamp": "1796352484.221270",
+        "num_executions": "1"
+       },
+       "latency": {
+        "total": "0.04",
+        "unit": "msecs"
+       },
+       "rows": {
+        "total": "2",
+        "unit": "rows"
+       }
+      }
+     },
+     {
+      "index": 5,
+      "kind": "RELATIONAL",
+      "displayName": "Scan",
+      "childLinks": [
+       {
+        "childIndex": 6,
+        "variable": "Id"
+       },
+       {
+        "childIndex": 7,
+        "variable": "Note"
+       },
+       {
+        "childIndex": 8,
+        "variable": "Shard"
+       },
+       {
+        "childIndex": 15,
+        "type": "Seek Condition"
+       }
+      ],
+      "metadata": {
+       "execution_method": "Row",
+       "scan_method": "Automatic",
+       "scan_target": "LogsByNote",
+       "scan_type": "IndexScan"
+      },
+      "executionStats": {
+       "cpu_time": {
+        "total": "0.04",
+        "unit": "msecs"
+       },
+       "deleted_rows": {
+        "mean": "0",
+        "std_deviation": "0",
+        "total": "0",
+        "unit": "rows"
+       },
+       "execution_summary": {
+        "execution_end_timestamp": "1796352484.221343",
+        "execution_start_timestamp": "1796352484.221271",
+        "num_executions": "1"
+       },
+       "filesystem_delay_seconds": {
+        "mean": "0",
+        "std_deviation": "0",
+        "total": "0",
+        "unit": "msecs"
+       },
+       "filtered_rows": {
+        "mean": "0",
+        "std_deviation": "0",
+        "total": "0",
+        "unit": "rows"
+       },
+       "latency": {
+        "total": "0.04",
+        "unit": "msecs"
+       },
+       "rows": {
+        "total": "2",
+        "unit": "rows"
+       },
+       "scanned_rows": {
+        "histogram": [
+         {
+          "count": "1",
+          "lower_bound": "0",
+          "percentage": "50",
+          "upper_bound": "1"
+         },
+         {
+          "count": "1",
+          "lower_bound": "1",
+          "percentage": "50",
+          "upper_bound": "4"
+         }
+        ],
+        "mean": "1",
+        "std_deviation": "1",
+        "total": "2",
+        "unit": "rows"
+       }
+      }
+     },
+     {
+      "index": 6,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "Id"
+      }
+     },
+     {
+      "index": 7,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "Note"
+      }
+     },
+     {
+      "index": 8,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "Shard"
+      }
+     },
+     {
+      "index": 9,
+      "kind": "SCALAR",
+      "displayName": "Function",
+      "childLinks": [
+       {
+        "childIndex": 10
+       },
+       {
+        "childIndex": 11
+       }
+      ],
+      "shortRepresentation": {
+       "description": "IS_NOT_DISTINCT_FROM($Note, @note)"
+      }
+     },
+     {
+      "index": 10,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "$Note"
+      }
+     },
+     {
+      "index": 11,
+      "kind": "SCALAR",
+      "displayName": "Parameter",
+      "shortRepresentation": {
+       "description": "@note"
+      },
+      "metadata": {
+       "name": "note",
+       "type": "scalar"
+      }
+     },
+     {
+      "index": 12,
+      "kind": "SCALAR",
+      "displayName": "Function",
+      "childLinks": [
+       {
+        "childIndex": 13
+       },
+       {
+        "childIndex": 14
+       }
+      ],
+      "shortRepresentation": {
+       "description": "($Note = @note)"
+      }
+     },
+     {
+      "index": 13,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "$Note"
+      }
+     },
+     {
+      "index": 14,
+      "kind": "SCALAR",
+      "displayName": "Parameter",
+      "shortRepresentation": {
+       "description": "@note"
+      },
+      "metadata": {
+       "name": "note",
+       "type": "scalar"
+      }
+     },
+     {
+      "index": 15,
+      "kind": "SCALAR",
+      "displayName": "Function",
+      "childLinks": [
+       {
+        "childIndex": 9
+       }
+      ],
+      "shortRepresentation": {
+       "description": "IS_NOT_DISTINCT_FROM($Note, @note)"
+      }
+     },
+     {
+      "index": 16,
+      "kind": "SCALAR",
+      "displayName": "Function",
+      "childLinks": [
+       {
+        "childIndex": 12
+       }
+      ],
+      "shortRepresentation": {
+       "description": "($Note = @note)"
+      }
+     },
+     {
+      "index": 17,
+      "kind": "SCALAR",
+      "displayName": "Function",
+      "childLinks": [
+       {
+        "childIndex": 18
+       },
+       {
+        "childIndex": 19
+       }
+      ],
+      "shortRepresentation": {
+       "description": "($Note = @note)"
+      }
+     },
+     {
+      "index": 18,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "$Note"
+      }
+     },
+     {
+      "index": 19,
+      "kind": "SCALAR",
+      "displayName": "Parameter",
+      "shortRepresentation": {
+       "description": "@note"
+      },
+      "metadata": {
+       "name": "note",
+       "type": "scalar"
+      }
+     },
+     {
+      "index": 20,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "$Shard"
+      }
+     },
+     {
+      "index": 21,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "$Id"
+      }
+     },
+     {
+      "index": 22,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "$Shard"
+      }
+     },
+     {
+      "index": 23,
+      "kind": "SCALAR",
+      "displayName": "Reference",
+      "shortRepresentation": {
+       "description": "$Id"
+      }
+     }
+    ]
+   },
+   "queryStats": {
+    "bytes_returned": "30",
+    "cpu_time": "2.37 msecs",
+    "data_bytes_read": "0",
+    "deleted_rows_scanned": "0",
+    "elapsed_time": "19.87 msecs",
+    "filesystem_delay_seconds": "0 msecs",
+    "is_graph_query": "false",
+    "locking_delay": "0.01 msecs",
+    "memory_peak_usage_bytes": "27",
+    "memory_usage_percentage": "0.000",
+    "optimizer_statistics_package": "",
+    "optimizer_version": "9",
+    "query_plan_creation_time": "0.78 msecs",
+    "query_text": "DELETE FROM Logs WHERE Note=@note THEN RETURN Shard, Id",
+    "remote_server_calls": "0/0",
+    "rows_returned": "0",
+    "rows_scanned": "2",
+    "runtime_creation_time": "0.11 msecs",
+    "server_queue_delay": "0 msecs",
+    "statistics_load_time": "0",
+    "time_to_first_row": "1.16 msecs",
+    "total_memory_peak_usage_byte": "27"
+   },
+   "rowCountExact": "2"
+  }
+ },
+ "sql": "DELETE FROM Logs WHERE Note=@note THEN RETURN Shard, Id",
+ "version": "v1alpha1"
+}

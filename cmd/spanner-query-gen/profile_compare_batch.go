@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type profilePairFiles struct {
+	Baseline  string `json:"baseline"`
+	Candidate string `json:"candidate"`
+}
+
+type profileBatchManifest struct {
+	Version string             `json:"version"`
+	Pairs   []profilePairFiles `json:"pairs"`
+}
+
+type profileBatchComparison struct {
+	Version       string              `json:"version"`
+	ReadTimestamp *time.Time          `json:"read_timestamp,omitempty"`
+	Comparisons   []profileComparison `json:"comparisons"`
+}
+
+func decodeProfilePairManifest(data []byte, manifest any) error {
+	fields, err := profileObjectFields(data)
+	if err != nil {
+		return err
+	}
+	if raw, ok := fields["pairs"]; ok {
+		var pairs []json.RawMessage
+		if err := json.Unmarshal(raw, &pairs); err != nil {
+			return err
+		}
+		for i, pair := range pairs {
+			if err := validateCaptureKeys(pair); err != nil {
+				return fmt.Errorf("pair %d: %w", i+1, err)
+			}
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(manifest)
+}
+
+func compareProfileBatch(path string) (profileBatchComparison, error) {
+	var report profileBatchComparison
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return report, err
+	}
+	var batch profileBatchManifest
+	if err := decodeProfilePairManifest(data, &batch); err != nil {
+		return report, fmt.Errorf("invalid PROFILE batch manifest: %w", err)
+	}
+	if batch.Version != "v1alpha1" || len(batch.Pairs) == 0 {
+		return report, errors.New("PROFILE batch requires version v1alpha1 and at least one pair")
+	}
+
+	dir := filepath.Dir(path)
+	report.Version = batch.Version
+	report.Comparisons = make([]profileComparison, 0, len(batch.Pairs))
+	for i, pair := range batch.Pairs {
+		if strings.TrimSpace(pair.Baseline) == "" || strings.TrimSpace(pair.Candidate) == "" {
+			return profileBatchComparison{}, fmt.Errorf("PROFILE pair %d requires baseline and candidate paths", i+1)
+		}
+		baseline := resolveOutputPath(dir, pair.Baseline)
+		candidate := resolveOutputPath(dir, pair.Candidate)
+		comparison, err := compareProfileFiles(baseline, candidate)
+		if err != nil {
+			return profileBatchComparison{}, fmt.Errorf("PROFILE pair %d: %w", i+1, err)
+		}
+		report.Comparisons = append(report.Comparisons, comparison)
+	}
+	return report, nil
+}

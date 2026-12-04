@@ -408,7 +408,7 @@ Subcommands:
   explain-plan   print the resolved generation plan
   plan-report    analyze configured Spanner queries on Omni and print query plans
   profile-compare
-                 compare two captured Spanner PROFILE results offline
+                 compare captured profiles or measure paired read-only queries
   vet            validate the resolved generation plan
   config-schema  print the v1alpha config JSON Schema
   plan-report-schema
@@ -549,24 +549,28 @@ Usage of spanner-query-gen plan-report:
 
 Use a structural plan to inspect how Spanner reads a table. Use completed profiles to measure how much it read for particular parameter values.
 
-For a PLAN investigation, `vet --plan-only` reports
-`unnamed-spanner-result-field` and `unsupported-spanner-result-shape` as
-visible, nonsuppressible warnings. Other `vet` errors remain errors.
-Run plain `vet` to validate a config for Go reader generation.
+For a `PLAN` investigation without generated Go readers, `vet --plan-only`
+reports the two generated-reader decoding diagnostics
+(`unnamed-spanner-result-field` and `unsupported-spanner-result-shape`) as
+visible, nonsuppressible warnings while leaving all other `vet` errors strict.
+Run plain `vet` (and `generate` / `check`) when validating a config for Go
+reader generation. Structural `plan-report` plans can still be acquired when
+those reader diagnostics appear.
 
 Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to identify the DDL for `catalogs[].ddl` and the DML and queries to inspect separately. Enumerate allowed fragments when the application constructs SQL. Use `sql_choice` for supported conditional predicates and `orderby_choice` for finite sort options. Record open-ended fragments as unanalysed source ranges. Give distinct result shapes and different DML shapes (including `INSERT` column lists) separate query names. If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and may add, remove, or alter a Sort. Record the substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) · [Closed SQL choices](#closed-sql-choices) · [SQL extraction provenance](#sql-extraction-provenance).
 
 An `outer_guard` uses values supplied outside the scan. An `exclusion` removes a value from a key range. Neither contributes an equality to the leading prefix. For a base-table lookup, `physical_source_index_scan` gives the plan node index of the same-table secondary-index scan when the report can account for every primary-key component and trace at least one to that index. The same scan can also carry `self_join_input`. To vary the index for just one occurrence of a table in a query, use `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among the matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) · [Compare index choices](#compare-index-choices).
 
-We observed two optimizer choices on empty tables in Omni `2026.r4-lts.3`, optimizer version 9. With a forced base-table scan on the outer side of an Apply join, equality on a nullable column with a unique index yielded a non-batched Cross Apply. With a non-unique index on that column, the plan included Create Batch and a BatchScan. Both plans read the outer table through the forced base-table scan. In a separate query, `SELECT MAX(Lo)` using a forced ascending index on `(Lo, Hi)` produced an IndexScan and Aggregate with no Limit. Recheck these shapes when changing the schema, hints, or optimizer version. See [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors).
+We observed two optimizer choices on empty tables in Omni `2026.r4-lts.3`, optimizer version 9. With a forced base-table scan on the outer side of an Apply join, equality on a nullable column with a unique index yielded a non-batched Cross Apply. With a non-unique index on that column, the plan included Create Batch and a BatchScan. Both plans read the outer table through the forced base-table scan. In a separate query, `SELECT MAX(Lo)` using a forced ascending index on `(Lo, Hi)` produced an IndexScan and Aggregate with no Limit. Recheck these shapes when changing the schema, hints, or optimizer version. For frequent reverse-order reads, the Spanner documentation describes an index with the desired order. [Secondary indexes](https://docs.cloud.google.com/spanner/docs/secondary-indexes) · [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors).
 
 A non-covering index can read each match twice, once in the index and once in
 the table. We observed `SELECT Id, Seq, Payload FROM SampleItems WHERE Seq > @bound ORDER BY Seq`
-with and without a forced `BySeq(Seq)` index on a 1,000-row table in the same
-read-only transaction on Omni `2026.r4-lts.3` (optimizer version 9), comparing
+with the base table and `BySeq(Seq)` forced in turn on a 1,000-row table in the
+same read-only transaction on Omni `2026.r4-lts.3` (optimizer version 9), comparing
 1% selectivity (`@bound = 990`, 10 rows) and 90% selectivity (`@bound = 100`, 900 rows)
 where `profile-compare` confirmed matching ordered results within each pair.
-See [Compare captured PROFILE results](#compare-captured-profile-results).
+See the [workload format](#compare-captured-profile-results) and
+[reproduction fixture](profile_capture_omni_test.go).
 
 | `@bound` | Selectivity | Rows | Baseline `rows_scanned` | `BySeq` `rows_scanned` |
 | --- | --- | --- | --- | --- |
@@ -918,8 +922,14 @@ Current `profile-compare --help` output:
 Usage of spanner-query-gen profile-compare:
   -baseline string
         baseline PROFILE capture JSON
+  -batch string
+        JSON manifest of PROFILE capture pairs
   -candidate string
         candidate PROFILE capture JSON
+  -capture string
+        JSON workload of read-only PROFILE query pairs
+  -database string
+        Spanner database resource for --capture
 ```
 
 Run `spanner-query-gen profile-compare --baseline base.json --candidate index.json`
@@ -948,24 +958,108 @@ when the capture includes `queryStats.query_text`. Supply `bindings: {}` for a
 parameter-free statement. For reads, the command matches positional top-level
 column types and row multisets even when top-level columns are renamed, and
 reports `column_names_equal`; reordering rows changes `ordered_equal` while
-still permitting a multiset comparison. For two non-returning DML statements with the same verb,
-`affected_row_count_only` reports equality of exact affected-row counts.
-For these comparisons, capture each write from equivalent initial data in
-separate transactions that roll back or in isolated fixtures. The count
-comparison covers the number of rows affected. Lower bounds, missing affected-row counts,
-mixed reads and writes, `THEN RETURN` DML statements, different `case_id`
-values, different bindings, or mismatched read types/multisets are rejected with
-an error and emit no metrics. Different wire spellings of otherwise equivalent
-values can fail this strict check.
+still permitting a multiset comparison.
+
+- For two non-returning DML statements with the same verb,
+  `affected_row_count_only` reports equality of exact affected-row counts.
+- For two `THEN RETURN` statements with the same verb,
+  `returned_rows_and_affected_row_count` also compares row types and row
+  multisets. Each run needs an exact affected-row count matching the number
+  of captured rows. The report records `rows_returned_receipt` per run as
+  `consistent`, `absent`, or `reported_zero`. In Omni 2026.r4-lts.3 with
+  optimizer version 9, an UPDATE returned two rows and an exact count of two
+  while PROFILE reported `rows_returned=0`. When the exact count corroborates
+  the captured rows, the comparison accepts that case with a warning.
+  The returned rows cover the `THEN RETURN` projection.
+
+Capture each write from equivalent initial data in separate transactions
+that roll back or in isolated fixtures. Comparisons reject different
+`case_id` values or bindings, mismatched result types or row multisets,
+lower bounds, missing exact DML counts, and incompatible statement kinds.
+Different wire spellings of otherwise equivalent values can fail this
+strict check.
 
 JSON output records `sql_sha256` (and `execution_sql_sha256` when `execution_sql`
 is supplied), query-level rows scanned, CPU and elapsed time, and each scan's
-own rows and `seek_count`. An omitted measurement such as `seek_count` appears as `null`. The report omits binding and row values, and each
-run retains its own scan indices. An optional lowercase `fixture_sha256` on both
-captures compares caller-supplied fixture identities (`unattested` if missing on
+own rows and `seek_count`. An omitted measurement such as `seek_count` appears
+as `null`. The report omits binding and row values, and each run retains its
+own scan indices. An optional lowercase `fixture_sha256` on both captures
+compares caller-supplied fixture identities (`unattested` if missing on
 either capture, `different` if they differ while still emitting metrics).
 Matching rows alone do not establish an identical database snapshot or explain
 a timing difference.
+
+### Batch and live read capture (`--batch` and `--capture`)
+
+To compare multiple saved `PROFILE` capture pairs offline, pass `--batch` with a
+`v1alpha1` manifest of `{baseline, candidate}` file paths (resolved relative to
+the manifest file, or absolute):
+
+```sh
+go run ./cmd/spanner-query-gen profile-compare --batch pairs.json
+```
+
+```json
+{
+  "version": "v1alpha1",
+  "pairs": [
+    {"baseline": "p990-base.json", "candidate": "p990-byseq.json"},
+    {"baseline": "p100-base.json", "candidate": "p100-byseq.json"}
+  ]
+}
+```
+
+To execute read-only GoogleSQL pairs directly against an existing seeded
+database and compare `PROFILE` results in one command, pass
+`--capture` and `--database`:
+
+```sh
+go run ./cmd/spanner-query-gen profile-compare \
+  --capture workload.json \
+  --database projects/p/instances/i/databases/d
+```
+
+```json
+{
+  "version": "v1alpha1",
+  "pairs": [
+    {
+      "case_id": "sample_narrow",
+      "baseline_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=_BASE_TABLE} WHERE Seq > @bound ORDER BY Seq",
+      "candidate_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=BySeq} WHERE Seq > @bound ORDER BY Seq",
+      "bindings": {"bound": {"type": {"code": "INT64"}, "value": "990"}}
+    },
+    {
+      "case_id": "sample_broad",
+      "baseline_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=_BASE_TABLE} WHERE Seq > @bound ORDER BY Seq",
+      "candidate_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=BySeq} WHERE Seq > @bound ORDER BY Seq",
+      "bindings": {"bound": {"type": {"code": "INT64"}, "value": "100"}}
+    }
+  ]
+}
+```
+
+- `--capture` runs **read-only GoogleSQL statements** on an existing database
+  using Application Default Credentials or `SPANNER_EMULATOR_HOST`. Prepare the
+  database and seed representative data before running the workload.
+- All pairs in a `--capture` workload share one read-only snapshot, reuse the
+  named typed `bindings` on both sides, and drain full `PROFILE` results
+  into memory. The report includes `read_timestamp` when the client provides it.
+- Both `--batch` and `--capture` emit `comparisons[]` in input order; if any
+  pair fails eligibility or execution, the command suppresses report output and
+  identifies the failing pair by its 1-based position. Use the array position
+  when repeating a `case_id` in the same manifest.
+- Live capture runs the baseline first in each pair. Repeat measurements with
+  the query order reversed before drawing conclusions from elapsed time or CPU.
+- Omitted `seek_count` (`null`) reflects backend omission (unavailable
+  statistics, including some back-join base scans).
+- Compare saved DML captures with `--batch` or `--baseline` and
+  `--candidate`. Only explicit, controlled ordinary
+  read-write DML (for example rollback-tested or isolated runs) can safely
+  supply an exact affected-row count. Go `RowIterator.RowCount` alone
+  does not preserve exact vs. lower-bound status or distinguish a missing count
+  from zero. Low-level `ExecuteSql` preserves the stats `oneof`
+  (`rowCountExact` or `rowCountLowerBound`). [Go RowIterator](https://pkg.go.dev/cloud.google.com/go/spanner#RowIterator)
 
 ## Closed SQL choices
 
