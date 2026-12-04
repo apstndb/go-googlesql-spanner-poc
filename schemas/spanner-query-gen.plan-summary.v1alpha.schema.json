@@ -99,6 +99,11 @@
             "null"
           ]
         },
+        "logical_table_reference_count": {
+          "description": "Number of visible SQL references to the base table across the statement.",
+          "minimum": 1,
+          "type": "integer"
+        },
         "managed": {
           "description": "Whether the observed regular index is managed by the backend.",
           "type": "boolean"

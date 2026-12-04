@@ -103,8 +103,8 @@ func TestIntegrationPlanReportChainedLookupsOnOmni(t *testing.T) {
 		{"chain4_selfjoin", chainedLookupSelfJoin, lookups{1, 1, "self_join_input"}, nil},
 		{"chain4_mixed_source", chainedLookupMixedSource, lookups{2, 1, "self_join_input"}, nil},
 		{"Chain4CTE", "WITH d AS (" + chainedLookupBatch + ") SELECT d.Name FROM d", lookups{1, 1, ""}, nil},
-		{"Chain4Derived", "SELECT d.Name FROM (" + chainedLookupBatch + ") d", lookups{1, 1, ""}, nil},
-		{"Chain4Scalar", "SELECT (" + wrap(chainedLookupBatch) + " LIMIT 1) AS Name", lookups{1, 1, ""}, nil},
+		{"Chain4Derived", "SELECT d.Name FROM (" + chainedLookupBatch + ") d", lookups{1, 1, "index_back_join_candidate"}, nil},
+		{"Chain4Scalar", "SELECT (" + wrap(chainedLookupBatch) + " LIMIT 1) AS Name", lookups{1, 1, "index_back_join_candidate"}, nil},
 		{"Chain4Union", wrap(chainedLookupBatch) + " UNION ALL SELECT Name FROM Customers WHERE Tenant=1 AND CustomerId=2", lookups{2, 1, ""}, nil},
 		// A forced covering index at the third table needs no back join.
 		{"Chain4CoveringThird", strings.Replace(strings.Replace(chainedLookupBatch, "FORCE_INDEX=CustomersByStatus", "FORCE_INDEX=_BASE_TABLE", 1),
