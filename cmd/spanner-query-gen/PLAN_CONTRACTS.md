@@ -937,11 +937,18 @@ the base scan accounts for every primary-key operand before recording
 `physical_source_index_scan`. Each operand must trace to the same index
 through pass-through and batch slots, or be a literal or parameter that the
 index itself uses in the same equality on that key. The field describes the
-physical scan independently of SQL join intent or logical table occurrence counts. Repeated occurrences in a single join can also report
-`self_join_input` when their query block is unambiguous. For direct queries,
-`index_back_join_candidate` paired with `source_index_scan` is assigned only
-when the physical index source is unique and the target table has a single
-logical occurrence.
+physical scan independently of SQL join intent or logical table occurrence counts. A same-table lookup in a derived table or subquery can receive
+`index_back_join_candidate` and `source_index_scan` when the table is
+referenced once across the statement. Repeated references in an unambiguous
+single SELECT block can report `self_join_input`.
+
+`logical_table_reference_count` counts visible SQL references to the table
+across the statement. A scalar subquery, a `STRUCT IN` semi-join, and sibling
+`UNION` branches can all reference a table twice. With references in different
+blocks, the report leaves `relationship_hint` and `source_index_scan` unset
+and retains `physical_source_index_scan` where lineage is proven. Views,
+TVFs, and `GRAPH_TABLE` can hide references. The report omits statement-wide
+counts when it encounters those opaque sources, `WITH`, or pipe syntax.
 
 When tracing through an inner `Cross Apply` or `Distributed Cross Apply`, an
 undeclared slot passes through unchanged, and a `Batch` or `Map` output must

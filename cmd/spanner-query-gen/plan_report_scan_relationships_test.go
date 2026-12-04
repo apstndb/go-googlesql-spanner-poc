@@ -198,25 +198,41 @@ func TestPlanReportPrimaryKeySourceRequiresCompleteEqualitySeek(t *testing.T) {
 
 func TestPlanReportSelfJoinScope(t *testing.T) {
 	const self = "SELECT a.Id FROM Records a JOIN Records b ON a.Id=b.Id"
+	visible := map[string]bool{"records": true, "owners": true}
 	for _, tc := range []struct {
-		sql      string
-		direct   int
-		repeated bool
+		sql              string
+		single, repeated bool
 	}{
-		{"SELECT Id FROM Records ORDER BY Id LIMIT 10", 1, false},
-		{"SELECT r.Id FROM Records r JOIN Owners o ON r.Id=o.Id", 1, false},
-		{self, 2, true},
-		{"SELECT Id FROM (" + self + ") d", 0, true},
-		{"WITH d AS (" + self + ") SELECT Id FROM d", 0, true},
-		{"SELECT Id FROM Records UNION ALL SELECT Id FROM Records", 0, false},
-		{self + " UNION ALL SELECT Id FROM Records", 0, false},
-		{"WITH Records AS (SELECT Id FROM Owners) " + self, 0, false},
-		{"UPDATE Owners SET Tenant=(SELECT MAX(Id) FROM (" + self + ")) WHERE TRUE", 0, false},
+		{"SELECT Id FROM Records ORDER BY Id LIMIT 10", true, false},
+		{"SELECT r.Id FROM Records r JOIN Owners o ON r.Id=o.Id", true, false},
+		{self, false, true},
+		// One reference in any block is the only owner of its scans.
+		{"SELECT Id FROM (SELECT Id FROM Records WHERE Id>0) d", true, false},
+		{"SELECT Id FROM Owners WHERE Id IN (SELECT Id FROM Records)", true, false},
+		{"SELECT (SELECT MAX(Id) FROM Records) AS m", true, false},
+		{"SELECT Id FROM Owners o WHERE EXISTS (SELECT 1 FROM Records r WHERE r.Id=o.Id)", true, false},
+		{"SELECT Id FROM (" + self + ") d", false, true},
+		{"WITH d AS (" + self + ") SELECT Id FROM d", false, true},
+		// Two references in different blocks: a semi-join looks like a back join.
+		{"SELECT Id FROM Records WHERE Id = (SELECT MAX(Id) FROM Records)", false, false},
+		{"SELECT Id FROM Records WHERE Id IN (SELECT Id FROM Records)", false, false},
+		{"SELECT Id FROM Records UNION ALL SELECT Id FROM Records", false, false},
+		{self + " UNION ALL SELECT Id FROM Records", false, false},
+		// A CTE can be referenced more than once.
+		{"WITH d AS (SELECT Id FROM Records) SELECT Id FROM d", false, false},
+		{"WITH Records AS (SELECT Id FROM Owners) " + self, false, false},
+		{"FROM Records |> WHERE Id > 0", false, false},
+		// A view, an unscanned table, a TVF or a graph can hide references.
+		{"SELECT r.Id FROM Records r JOIN RecordsView v ON r.Id=v.Id", false, false},
+		{"SELECT a.Id FROM Records a JOIN Records b ON a.Id=b.Id JOIN RecordsView v ON a.Id=v.Id", false, false},
+		{"SELECT Id FROM Records CROSS JOIN ML.PREDICT(MODEL M, (SELECT 1 AS x))", false, false},
+		{"SELECT Id FROM Records, GRAPH_TABLE(G MATCH (n) RETURN n.Id AS gid)", false, false},
+		{"UPDATE Owners SET Tenant=(SELECT MAX(Id) FROM (" + self + ")) WHERE TRUE", false, false},
 	} {
 		t.Run(tc.sql, func(t *testing.T) {
-			direct, repeated := scanRelationshipOccurrences(tc.sql)
-			if direct["records"] != tc.direct || repeated["records"] != tc.repeated {
-				t.Fatalf("occurrences = %v, %v, want direct = %d and repeated = %v", direct, repeated, tc.direct, tc.repeated)
+			counts, repeated := scanRelationshipOccurrences(tc.sql, visible)
+			if (counts["records"] == 1) != tc.single || repeated["records"] != tc.repeated {
+				t.Fatalf("occurrences = %v, %v, want single = %v and repeated = %v", counts, repeated, tc.single, tc.repeated)
 			}
 		})
 	}
