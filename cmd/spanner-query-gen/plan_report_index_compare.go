@@ -94,20 +94,42 @@ func indexPlanVariants(input, table string, occurrence int, targets []plancontra
 }
 
 func prepareIndexComparison(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir, target, table string, occurrence int) error {
-	selected, _, err := selectComparisonQuery(config, plan, target, true)
+	comparison, err := indexComparisonVariants(config, plan, baseDir, target, table, occurrence)
 	if err != nil {
 		return err
 	}
+	plan.Queries, plan.Writes = comparison.queries, comparison.writes
+	return nil
+}
+
+// indexComparison holds the PLAN targets for one selected query or write.
+type indexComparison struct {
+	sourceTargetID string
+	queries        []querygen.QueryCodegenPlanQuery
+	writes         []querygen.QueryCodegenPlanWrite
+	variantIDs     []string
+}
+
+// indexComparisonVariants builds one target's index variants from plan
+// without changing it, so several targets can be resolved against the same
+// registered plan.
+func indexComparisonVariants(config querygen.QueryCodegenConfig, plan *querygen.QueryCodegenPlan, baseDir, target, table string, occurrence int) (indexComparison, error) {
+	var out indexComparison
+	selected, sourceTargetID, err := selectComparisonQuery(config, plan, target, true)
+	if err != nil {
+		return out, err
+	}
+	out.sourceTargetID = sourceTargetID
 	schema := queryCodegenSchemasByName(config.Schemas)[selected.Catalog]
 	targets, err := planReportSchemaScanTargets(schema, baseDir)
 	if err != nil {
-		return err
+		return out, err
 	}
 	variants, err := indexPlanVariants(selected.SQL, table, occurrence, targets)
 	if err != nil {
-		return err
+		return out, err
 	}
-	var queries []querygen.QueryCodegenPlanQuery
+	configQueries := queryCodegenQueriesByName(config.Queries)
 	for _, v := range variants {
 		q := *selected
 		variant := querygen.QueryCodegenPlanQueryVariant{}
@@ -119,25 +141,30 @@ func prepareIndexComparison(config querygen.QueryCodegenConfig, plan *querygen.Q
 		variant.SQL, variant.SQLSHA256 = v.sql, planReportDigest(v.sql)
 		q.ReportVariant, q.ReportVariantCanonical = &variant, false
 		q.SQL, q.SQLSHA256 = variant.SQL, variant.SQLSHA256
-		queries = append(queries, q)
+		out.queries = append(out.queries, q)
+		reportQuery, _ := initialReportQuery(q, planReportConfigQuery(configQueries, q))
+		out.variantIDs = append(out.variantIDs, reportQuery.TargetID)
 	}
 	// FORCE_INDEX does not change a write's mutations. Keep the selected
 	// write's static mutation information for its variants; nothing here
 	// executes DML or measures commits.
-	var writes []querygen.QueryCodegenPlanWrite
 	if selected.ReportScope == "write" {
 		for _, write := range plan.Writes {
 			if write.Name == selected.Name {
-				writes = append(writes, write)
+				out.writes = append(out.writes, write)
 			}
 		}
 	}
-	plan.Queries, plan.Writes = queries, writes
-	return nil
+	return out, nil
 }
 
 func writeIndexComparisonMarkdown(b *strings.Builder, queries []planReportQuery) {
-	fmt.Fprintln(b, "## Index comparison\n\n| Variant | PLAN status | Scans |\n| --- | --- | --- |")
+	writeIndexComparisonTable(b, "## Index comparison", queries)
+}
+
+// writeIndexComparisonTable writes one target's variant tables under heading.
+func writeIndexComparisonTable(b *strings.Builder, heading string, queries []planReportQuery) {
+	fmt.Fprintln(b, heading+"\n\n| Variant | PLAN status | Scans |\n| --- | --- | --- |")
 	for _, q := range queries {
 		if q.Variant == nil {
 			continue

@@ -42,6 +42,7 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	indexTarget := fs.String("index-compare", "", "compare the optimizer choice, base table and declared secondary indexes for a registered query or a write/<Name> UPDATE or DELETE")
 	indexTable := fs.String("index-table", "", "physical table name or alias to vary for --index-compare")
 	indexOccurrence := fs.Int("index-occurrence", 0, "1-based occurrence among matching tables in SQL text order for --index-compare")
+	indexFile := fs.String("index-compare-file", "", "config-relative JSON list of --index-compare targets, each with optional table and occurrence selectors")
 	seekSizes := fs.String("seekable-key-sizes", "", "comma-separated explicit sizes for --seek-compare (default 0,1,2,3,4)")
 	output := fs.String("output", "markdown", "report output format: markdown, yaml, or json")
 	summary := fs.Bool("summary", false, "emit a lightweight JSON/YAML summary without rendered plans, SQL, or operator graphs")
@@ -90,6 +91,14 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	}
 	if *indexTarget != "" && (comparisonTarget != "" || *measureMutationCounts) {
 		return fmt.Errorf("--index-compare is incompatible with --seek-compare and mutation measurement")
+	}
+	if *indexFile != "" {
+		if *indexTarget != "" || *indexTable != "" || occurrenceSet {
+			return fmt.Errorf("--index-compare-file replaces --index-compare, --index-table and --index-occurrence")
+		}
+		if comparisonTarget != "" || *measureMutationCounts {
+			return fmt.Errorf("--index-compare-file is incompatible with --seek-compare and mutation measurement")
+		}
 	}
 	var explicitSeekSizes []int
 	if comparisonTarget != "" {
@@ -171,6 +180,18 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
+	var indexGroups []planReportIndexComparisonTarget
+	var indexFileDigest string
+	if *indexFile != "" {
+		selectors, digest, err := readIndexCompareFile(resolveOutputPath(baseDir, *indexFile))
+		if err != nil {
+			return err
+		}
+		if indexGroups, err = prepareIndexComparisons(config, plan, baseDir, selectors); err != nil {
+			return err
+		}
+		indexFileDigest = digest
+	}
 	var seekComparison *seekComparisonOptions
 	if comparisonTarget != "" {
 		seekComparison, err = prepareSeekComparison(config, plan, comparisonTarget, explicitSeekSizes)
@@ -207,6 +228,8 @@ func runPlanReport(args []string, stdout, stderr io.Writer) error {
 	}
 	report.Extraction = extraction
 	report.IndexComparisonTarget = *indexTarget
+	report.IndexComparisonTargets = indexGroups
+	report.Input.IndexCompareFileSHA256 = indexFileDigest
 	report.Input.ConfigSHA256 = configDigest
 	report.Input.MutationFactsSHA256 = mutationInputDigests["facts"]
 	report.Input.MutationIndexesSHA256 = mutationInputDigests["indexes"]
@@ -311,37 +334,40 @@ const (
 )
 
 type planReport struct {
-	IndexComparisonTarget  string                         `json:"index_comparison_target,omitempty" yaml:"index_comparison_target,omitempty"`
-	Summary                bool                           `json:"-" yaml:"-"`
-	ReportVersion          string                         `json:"report_version" yaml:"report_version"`
-	Status                 string                         `json:"status" yaml:"status"`
-	Backend                string                         `json:"backend" yaml:"backend"`
-	CreatedDatabaseCleanup string                         `json:"created_database_cleanup,omitempty" yaml:"created_database_cleanup,omitempty"`
-	Input                  planReportInput                `json:"input" yaml:"input"`
-	Extraction             *extractionEvidence            `json:"extraction,omitempty" yaml:"extraction,omitempty"`
-	PlanSource             planReportPlanSource           `json:"plan_source" yaml:"plan_source"`
-	BackendIdentity        planReportBackendIdentity      `json:"backend_identity" yaml:"backend_identity"`
-	Normalization          planReportNormalization        `json:"normalization" yaml:"normalization"`
-	TargetSummary          planReportTargetSummary        `json:"target_summary" yaml:"target_summary"`
-	Format                 string                         `json:"format" yaml:"format"`
-	RenderMode             string                         `json:"render_mode" yaml:"render_mode"`
-	Stable                 bool                           `json:"stable" yaml:"stable"`
-	Queries                []planReportQuery              `json:"queries" yaml:"queries"`
-	ContractEvalMode       string                         `json:"contract_evaluation_mode" yaml:"contract_evaluation_mode"`
-	ContractFileVersion    string                         `json:"contract_file_version,omitempty" yaml:"contract_file_version,omitempty"`
-	ContractEvaluator      string                         `json:"contract_evaluator_version,omitempty" yaml:"contract_evaluator_version,omitempty"`
-	ContractEvaluations    []planContractEvaluation       `json:"contract_evaluations,omitempty" yaml:"contract_evaluations,omitempty"`
-	ContractSummary        *planContractEvaluationSummary `json:"contract_summary,omitempty" yaml:"contract_summary,omitempty"`
-	Warnings               []planReportDiagnostic         `json:"warnings" yaml:"warnings"`
-	Optimizer              planReportOptimizer            `json:"optimizer" yaml:"optimizer"`
+	IndexComparisonTarget string `json:"index_comparison_target,omitempty" yaml:"index_comparison_target,omitempty"`
+	// IndexComparisonTargets groups the variants of --index-compare-file.
+	IndexComparisonTargets []planReportIndexComparisonTarget `json:"index_comparison_targets,omitempty" yaml:"index_comparison_targets,omitempty"`
+	Summary                bool                              `json:"-" yaml:"-"`
+	ReportVersion          string                            `json:"report_version" yaml:"report_version"`
+	Status                 string                            `json:"status" yaml:"status"`
+	Backend                string                            `json:"backend" yaml:"backend"`
+	CreatedDatabaseCleanup string                            `json:"created_database_cleanup,omitempty" yaml:"created_database_cleanup,omitempty"`
+	Input                  planReportInput                   `json:"input" yaml:"input"`
+	Extraction             *extractionEvidence               `json:"extraction,omitempty" yaml:"extraction,omitempty"`
+	PlanSource             planReportPlanSource              `json:"plan_source" yaml:"plan_source"`
+	BackendIdentity        planReportBackendIdentity         `json:"backend_identity" yaml:"backend_identity"`
+	Normalization          planReportNormalization           `json:"normalization" yaml:"normalization"`
+	TargetSummary          planReportTargetSummary           `json:"target_summary" yaml:"target_summary"`
+	Format                 string                            `json:"format" yaml:"format"`
+	RenderMode             string                            `json:"render_mode" yaml:"render_mode"`
+	Stable                 bool                              `json:"stable" yaml:"stable"`
+	Queries                []planReportQuery                 `json:"queries" yaml:"queries"`
+	ContractEvalMode       string                            `json:"contract_evaluation_mode" yaml:"contract_evaluation_mode"`
+	ContractFileVersion    string                            `json:"contract_file_version,omitempty" yaml:"contract_file_version,omitempty"`
+	ContractEvaluator      string                            `json:"contract_evaluator_version,omitempty" yaml:"contract_evaluator_version,omitempty"`
+	ContractEvaluations    []planContractEvaluation          `json:"contract_evaluations,omitempty" yaml:"contract_evaluations,omitempty"`
+	ContractSummary        *planContractEvaluationSummary    `json:"contract_summary,omitempty" yaml:"contract_summary,omitempty"`
+	Warnings               []planReportDiagnostic            `json:"warnings" yaml:"warnings"`
+	Optimizer              planReportOptimizer               `json:"optimizer" yaml:"optimizer"`
 }
 
 type planReportInput struct {
-	MutationFactsSHA256   string `json:"mutation_facts_sha256,omitempty" yaml:"mutation_facts_sha256,omitempty"`
-	MutationIndexesSHA256 string `json:"mutation_indexes_sha256,omitempty" yaml:"mutation_indexes_sha256,omitempty"`
-	ConfigSHA256          string `json:"config_sha256,omitempty" yaml:"config_sha256,omitempty"`
-	ContractFileSHA256    string `json:"contract_file_sha256,omitempty" yaml:"contract_file_sha256,omitempty"`
-	ContractFilePath      string `json:"contract_file_path,omitempty" yaml:"contract_file_path,omitempty"`
+	MutationFactsSHA256    string `json:"mutation_facts_sha256,omitempty" yaml:"mutation_facts_sha256,omitempty"`
+	MutationIndexesSHA256  string `json:"mutation_indexes_sha256,omitempty" yaml:"mutation_indexes_sha256,omitempty"`
+	ConfigSHA256           string `json:"config_sha256,omitempty" yaml:"config_sha256,omitempty"`
+	IndexCompareFileSHA256 string `json:"index_compare_file_sha256,omitempty" yaml:"index_compare_file_sha256,omitempty"`
+	ContractFileSHA256     string `json:"contract_file_sha256,omitempty" yaml:"contract_file_sha256,omitempty"`
+	ContractFilePath       string `json:"contract_file_path,omitempty" yaml:"contract_file_path,omitempty"`
 }
 
 type planReportPlanSource struct {
@@ -1674,9 +1700,11 @@ func writePlanReportMarkdown(w io.Writer, report planReport) error {
 	if report.IndexComparisonTarget != "" {
 		writeIndexComparisonMarkdown(&b, report.Queries)
 	}
+	writeIndexComparisonGroups(&b, report.IndexComparisonTargets, report.Queries)
+	indexComparison := report.IndexComparisonTarget != "" || len(report.IndexComparisonTargets) > 0
 	for _, query := range report.Queries {
 		title := query.Name
-		if query.SeekComparison != nil || (report.IndexComparisonTarget != "" && query.Variant != nil) {
+		if query.SeekComparison != nil || (indexComparison && query.Variant != nil) {
 			title += " (" + query.Variant.Label + ")"
 		}
 		fmt.Fprintf(&b, "## %s\n\n", title)

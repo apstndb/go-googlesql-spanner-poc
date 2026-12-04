@@ -407,6 +407,7 @@ Subcommands:
   check          verify the configured generated file is up to date
   explain-plan   print the resolved generation plan
   plan-report    analyze configured Spanner queries on Omni and print query plans
+  plan-compare   compare one catalog's query plans under two DDL files on one Omni runtime
   profile-compare
                  compare captured profiles or measure paired read-only queries
   vet            validate the resolved generation plan
@@ -511,6 +512,8 @@ Usage of spanner-query-gen plan-report:
         spannerplan tree format: current, traditional, or compact (default "current")
   -index-compare string
         compare the optimizer choice, base table and declared secondary indexes for a registered query or a write/<Name> UPDATE or DELETE
+  -index-compare-file string
+        config-relative JSON list of --index-compare targets, each with optional table and occurrence selectors
   -index-occurrence int
         1-based occurrence among matching tables in SQL text order for --index-compare
   -index-table string
