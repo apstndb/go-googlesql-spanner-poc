@@ -145,7 +145,7 @@ func TestIntegrationPlanReportChainedLookupsOnOmni(t *testing.T) {
 				}
 			}
 			paths := planReportAccessPaths(plan, chainedLookupTargets)
-			annotateScanRelationships(stmt.SQL, plan, paths)
+			annotateScanRelationships(stmt.SQL, plan, paths, chainedLookupTargets)
 			var got lookups
 			for _, path := range paths {
 				if path.PhysicalSourceIndexScan != nil && path.BaseTable != "Customers" {

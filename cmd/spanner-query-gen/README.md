@@ -547,39 +547,34 @@ Usage of spanner-query-gen plan-report:
 
 ## Plan-report investigations
 
-Use a structural plan to inspect how Spanner reads a table. Use completed profiles to measure how much it read for particular parameter values.
+Use a structural `PLAN` to inspect how Spanner reads a table, and use completed `PROFILE` results to measure how much it reads for specific data and parameter bindings. Keep performance factors separate: execution statistics depend on data distribution and bindings, an omitted `seek_count` remains `null` for unavailable measurements, and repeated `PROFILE` elapsed times can reflect initial execution state, so base latency comparisons on repeated measurements over representative data.
 
-For a `PLAN` investigation without generated Go readers, `vet --plan-only`
-reports the two generated-reader decoding diagnostics
-(`unnamed-spanner-result-field` and `unsupported-spanner-result-shape`) as
-visible, nonsuppressible warnings while leaving all other `vet` errors strict.
-Run plain `vet` (and `generate` / `check`) when validating a config for Go
-reader generation. Structural `plan-report` plans can still be acquired when
-those reader diagnostics appear.
+For `PLAN` investigations without generated Go readers, `vet --plan-only` keeps `unnamed-spanner-result-field` and `unsupported-spanner-result-shape` as visible, nonsuppressible warnings while leaving all other `vet` errors strict. Run plain `vet` (and `generate` or `check`) when validating a config for Go reader generation; `plan-report` can still acquire structural plans when those reader diagnostics appear.
 
-Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to identify the DDL for `catalogs[].ddl` and the DML and queries to inspect separately. Enumerate allowed fragments when the application constructs SQL. Use `sql_choice` for supported conditional predicates and `orderby_choice` for finite sort options. Record open-ended fragments as unanalysed source ranges. Give distinct result shapes and different DML shapes (including `INSERT` column lists) separate query names. If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and may add, remove, or alter a Sort. Record the substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) · [Closed SQL choices](#closed-sql-choices) · [SQL extraction provenance](#sql-extraction-provenance).
+When inspecting mixed SQL scripts or extracted application SQL, preserve honest source provenance and avoid fabricating clauses such as `ORDER BY 1`:
 
-An `outer_guard` uses values supplied outside the scan. An `exclusion` removes a value from a key range. Neither contributes an equality to the leading prefix. For a base-table lookup, `physical_source_index_scan` gives the plan node index of the same-table secondary-index scan when the report can account for every primary-key component and trace at least one to that index. The same scan can also carry `self_join_input`. To vary the index for just one occurrence of a table in a query, use `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among the matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) · [Compare index choices](#compare-index-choices).
+- Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to separate DDL for `catalogs[].ddl` from DML and queries to inspect individually.
+- Represent finite sets of allowed application predicates and sort options with `sql_choice` and `orderby_choice`, record open-ended fragments as `unanalysed` source ranges, and give distinct result or DML shapes (including different `INSERT` column lists) separate query names.
+- If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and can add, remove, or alter a `Sort`; record that substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) | [Closed SQL choices](#closed-sql-choices) | [SQL extraction provenance](#sql-extraction-provenance)
 
-We observed two optimizer choices on empty tables in Omni `2026.r4-lts.3`, optimizer version 9. With a forced base-table scan on the outer side of an Apply join, equality on a nullable column with a unique index yielded a non-batched Cross Apply. With a non-unique index on that column, the plan included Create Batch and a BatchScan. Both plans read the outer table through the forced base-table scan. In a separate query, `SELECT MAX(Lo)` using a forced ascending index on `(Lo, Hi)` produced an IndexScan and Aggregate with no Limit. Recheck these shapes when changing the schema, hints, or optimizer version. For frequent reverse-order reads, the Spanner documentation describes an index with the desired order. [Secondary indexes](https://docs.cloud.google.com/spanner/docs/secondary-indexes) · [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors).
+In `plan-report` output, `outer_guard` (values supplied outside the scan) and `exclusion` (excluded key values) do not contribute an equality to `leading_equality_prefix`. For a base-table lookup, `physical_source_index_scan` identifies the same-table secondary-index scan when every primary-key operand is accounted for and at least one traces to that index; the scan can also carry `self_join_input`. To vary the index for a single table occurrence in a query, pass `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) | [Compare index choices](#compare-index-choices)
 
-A non-covering index can read each match twice, once in the index and once in
-the table. We observed `SELECT Id, Seq, Payload FROM SampleItems WHERE Seq > @bound ORDER BY Seq`
-with the base table and `BySeq(Seq)` forced in turn on a 1,000-row table in the
-same read-only transaction on Omni `2026.r4-lts.3` (optimizer version 9), comparing
-1% selectivity (`@bound = 990`, 10 rows) and 90% selectivity (`@bound = 100`, 900 rows)
-where `profile-compare` confirmed matching ordered results within each pair.
-See the [workload format](#compare-captured-profile-results) and
-[reproduction fixture](profile_capture_omni_test.go).
+Treat specific plan shapes as observations of a given schema, hint, and runtime rather than universal optimizer rules inferred from a predicate or uniqueness alone. On Omni `2026.r4-lts.3` (optimizer version 9), we observed:
+
+- **Apply join:** both plans forced `_BASE_TABLE` on the outer table. Equality on a nullable column indexed by a unique index remained a residual predicate and produced non-batched `Cross Apply`. The counterpart with a non-unique index produced `Create Batch` and `BatchScan`.
+- **`MAX(Low)`:** an ascending index on `(Low, High)` produced an `IndexScan` and `Aggregate` without `Limit`, whereas `(Low DESC, High)` included a `Limit`.
+- **`ORDER BY Low DESC LIMIT 1`:** the ascending `(Low, High)` index used `Sort Limit`, whereas the descending `(Low DESC, High)` index used `Limit` without `Sort`.
+
+Recheck these shapes when changing schemas, hints, or optimizer versions. The Spanner documentation describes how an index in the desired sort order can make frequent reverse-order reads more efficient. [Secondary indexes](https://docs.cloud.google.com/spanner/docs/secondary-indexes) | [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors)
+
+A non-covering index can read each matching row twice, once in the index and once in the base table. We observed `SELECT Id, Seq, Payload FROM SampleItems WHERE Seq > @bound ORDER BY Seq` with the base table and `BySeq(Seq)` forced in turn on a 1,000-row table in the same read-only transaction on Omni `2026.r4-lts.3` (optimizer version 9), comparing 1% selectivity (`@bound = 990`, 10 rows) and 90% selectivity (`@bound = 100`, 900 rows) where `profile-compare` confirmed matching ordered results within each pair. See the [workload format](#compare-captured-profile-results) and [reproduction fixture](profile_capture_omni_test.go).
 
 | `@bound` | Selectivity | Rows | Baseline `rows_scanned` | `BySeq` `rows_scanned` |
 | --- | --- | --- | --- | --- |
 | `990` | 1% | `10` | `1000` | `20` (`10 + 10`) |
 | `100` | 90% | `900` | `1000` | `1800` (`900 + 900`) |
 
-Use repeated measurements on representative data when comparing latency.
-
-For writes, per-operation `mutation_counts` depend on the schema and row facts. The application determines which writes share a commit. Supply a complete transaction to `spanner-analyzer --mode mutation_count --mutation-transaction-file` to analyze that batch. Register a `SELECT` that runs before buffering a Mutation as its own `plan-report` query to inspect its scans. [Runnable mutation-count workflow](#runnable-mutation-count-workflow) · [Mutation-count analysis](../../knowledge/concepts/mutation-count-analysis.md).
+For writes, per-operation `mutation_counts` depend on schema and row facts, while the application defines transaction and commit boundaries. Supply a complete transaction to `spanner-analyzer --mode mutation_count --mutation-transaction-file` to analyze that batch, and register any prewrite `SELECT` (executed before buffering a `Mutation`) as its own `plan-report` query target to inspect its scans. [Runnable mutation-count workflow](#runnable-mutation-count-workflow) | [Mutation-count analysis](../../knowledge/concepts/mutation-count-analysis.md)
 
 ## Compare index choices
 
@@ -628,8 +623,10 @@ without forwarding output slots for provenance. A scan can also carry a logical
 `relationship_hint`, including `self_join_input`. Use
 `logical_table_reference_count` to see how often the table occurs in the
 statement when the references are visible. A scalar subquery or two `UNION`
-branches can each produce a count of two. Read the physical source on its
-own when the logical relationship is ambiguous.
+branches can each produce a count of two. If the optimizer eliminates a
+join to a declared table, the remaining scans can still report their
+logical annotations. Read the physical source on its own when the logical
+relationship is ambiguous.
 See the attribution rules in [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates).
 For latency and rows read, use `PROFILE` on
 representative data and `profile-compare` for captured reads.

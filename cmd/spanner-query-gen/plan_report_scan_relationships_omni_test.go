@@ -78,7 +78,7 @@ func TestIntegrationPlanReportScanRelationshipsOnOmni(t *testing.T) {
 				}
 			}
 			paths := planReportAccessPaths(plan, scanRelationshipTargets)
-			annotateScanRelationships(stmt.SQL, plan, paths)
+			annotateScanRelationships(stmt.SQL, plan, paths, scanRelationshipTargets)
 			var physical, recordScans, fullRecordLookups int
 			var indexPresent bool
 			for _, path := range paths {

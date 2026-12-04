@@ -78,7 +78,7 @@ func chainedPlanNode(t *testing.T, plan *spannerpb.QueryPlan, index int32) *span
 func chainedLookupSources(t *testing.T, sql string, plan *spannerpb.QueryPlan) map[int32]string {
 	t.Helper()
 	paths := planReportAccessPaths(plan, chainedLookupTargets)
-	annotateScanRelationships(sql, plan, paths)
+	annotateScanRelationships(sql, plan, paths, chainedLookupTargets)
 	got := map[int32]string{}
 	for _, path := range paths {
 		if path.ScanTargetKind != "table" || path.BaseTable != "Customers" {

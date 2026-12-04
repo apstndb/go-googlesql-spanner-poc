@@ -812,7 +812,7 @@ func buildPlanReportWithAnalyzer(ctx context.Context, config querygen.QueryCodeg
 		normalizedOperators := planReportOperators(queryPlan)
 		operatorEdges := planReportOperatorEdges(queryPlan)
 		accessPaths := planReportAccessPaths(queryPlan, scanTargetsBySource[catalog])
-		annotateScanRelationships(sql, queryPlan, accessPaths)
+		annotateScanRelationships(sql, queryPlan, accessPaths, scanTargetsBySource[catalog])
 		var rendered string
 		if !opts.Summary {
 			rendered, err = renderPlanReportTree(queryPlan, accessPaths, opts)
