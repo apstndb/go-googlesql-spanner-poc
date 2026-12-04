@@ -61,6 +61,7 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-02 JST, r6 (linux/arm64) | First full integration run | All 18 remote-function PLAN requests returned `Internal`, matching r5.2. LTS.3 produced a plan for each request. | [Three-suite comparison](../omni-r6-integration-20261202.md) |
 | 2026-12-03 JST, r6 (linux/arm64) | Recheck | At `0ca88ff`, r6 passed query generation and schema reconstruction and returned gRPC `Internal` on all 18 remote-function PLAN requests. | [Clean-tree replay](../evidence/omni-r6-integration-20261202/replay-20261203.json) |
 | 2026-12-03 JST, r4 LTS.3 (linux/arm64) | First coverage | The Go client failed to decode the three unnamed results. Their aliased controls returned 1, 1 and 2 rows. All six queries produced plans. | [Unnamed result fields](../unnamed-generated-reads-20261203.md) |
+| 2026-12-04 JST, r4 LTS.3 linux/arm64 | Follow-up | The seeded layout comparison measured 1000 / 2 / 1 scanned rows for SELECT. Separate single-statement commits measured the maintenance cost of regular and covering indexes. The managed replay matched both metrics. | [Index layout comparison](../managed-profile-schema-20261204.md) |
 
 ## Publication and source context
 
