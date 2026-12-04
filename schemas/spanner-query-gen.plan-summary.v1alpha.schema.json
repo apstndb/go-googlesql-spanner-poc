@@ -1842,6 +1842,12 @@
           "pattern": "^[a-f0-9]{64}$",
           "type": "string"
         },
+        "index_compare_file_sha256": {
+          "description": "SHA-256 of the --index-compare-file bytes.",
+          "minLength": 1,
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
         "mutation_facts_sha256": {
           "description": "SHA-256 of the explicit mutation scenarios file.",
           "minLength": 1,
@@ -3364,6 +3370,52 @@
       "description": "Query selected for index comparison.",
       "minLength": 1,
       "type": "string"
+    },
+    "index_comparison_targets": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "occurrence": {
+            "description": "1-based occurrence selector, when given.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "source_target_id": {
+            "description": "Registered target ID the entry resolved to.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "table": {
+            "description": "Table name or alias selector, when given.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Target as written in --index-compare-file.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "variant_target_ids": {
+            "items": {
+              "description": "Target ID of one index variant, in report order.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "target",
+          "source_target_id",
+          "variant_target_ids"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
     },
     "input": {
       "$ref": "#/$defs/input"

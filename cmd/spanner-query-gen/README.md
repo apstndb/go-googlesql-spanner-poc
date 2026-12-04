@@ -407,6 +407,7 @@ Subcommands:
   check          verify the configured generated file is up to date
   explain-plan   print the resolved generation plan
   plan-report    analyze configured Spanner queries on Omni and print query plans
+  plan-compare   compare one catalog's query plans under two DDL files on one Omni runtime
   profile-compare
                  compare captured profiles or measure paired read-only queries
   vet            validate the resolved generation plan
@@ -511,6 +512,8 @@ Usage of spanner-query-gen plan-report:
         spannerplan tree format: current, traditional, or compact (default "current")
   -index-compare string
         compare the optimizer choice, base table and declared secondary indexes for a registered query or a write/<Name> UPDATE or DELETE
+  -index-compare-file string
+        config-relative JSON list of --index-compare targets, each with optional table and occurrence selectors
   -index-occurrence int
         1-based occurrence among matching tables in SQL text order for --index-compare
   -index-table string
@@ -630,6 +633,63 @@ ambiguous.
 See the attribution rules in [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates).
 For latency and rows read, use `PROFILE` on
 representative data and `profile-compare` for captured reads.
+
+### Compare indexes for a group of targets
+
+Use `--index-compare-file` to compare the optimizer choice, `_BASE_TABLE`,
+and declared regular secondary indexes across multiple registered targets in
+one Omni process. Targets in the same catalog share a database for the run.
+Save a config-relative JSON file such as `index-targets.json`.
+
+```json
+{
+  "version": "v1alpha1",
+  "targets": [
+    {"target": "FindPayload"},
+    {"target": "FindID", "table": "Samples", "occurrence": 1}
+  ]
+}
+```
+
+```sh
+spanner-query-gen plan-report --config querygen.yaml \
+  --index-compare-file index-targets.json --optimizer-version 9 --output json
+```
+
+Each entry uses the single-target selector rules, including `write/<Name>`
+for supported writes. Use the file in place of the single-target index flags,
+and run seek-size comparisons and mutation measurements separately. The
+report records `input.index_compare_file_sha256` and groups
+the variant IDs under `index_comparison_targets`.
+
+### Compare plans before and after a DDL change
+
+Use `plan-compare` to plan the same registered targets against two DDL files
+in one Omni runtime. It applies each file independently to a separate
+database for the selected Spanner GoogleSQL catalog and includes that
+catalog's non-federated targets. Use `--drop-created-databases` to remove
+the databases it creates when using an attached endpoint.
+
+```sh
+spanner-query-gen plan-compare --config querygen.yaml --catalog app \
+  --baseline-ddl baseline.sql --candidate-ddl candidate.sql \
+  --optimizer-version 9 --drop-created-databases --summary
+```
+
+The report records the DDL digests and aligns the plans by target ID. Each
+side includes a SQL digest and a digest of the bound parameter names and
+declared types. The planner supplies the synthetic values used by
+`plan-report`. Check the per-target status for operator tree changes,
+missing targets, per-side errors, and analysis mismatches. For comparable
+plans, `access_paths_equal` checks normalized access paths separately. Omit
+`--summary` for the full reports.
+
+For example, on Omni `2026.r4-lts.3` with requested optimizer version 9, adding
+`CREATE INDEX SamplesBySeq ON Samples(Seq) STORING (Payload)` to a table keyed
+by `Id` changed `SELECT Payload FROM Samples WHERE Seq = @seq` from a base-table
+scan to an index scan. The corresponding lookup by `Id` kept its plan.
+Use [PROFILE](#compare-captured-profile-results) on representative data to
+measure scan work and latency.
 
 ## Compare seekable key sizes
 
