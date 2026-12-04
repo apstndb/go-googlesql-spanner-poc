@@ -987,6 +987,8 @@ Usage of spanner-query-gen profile-compare:
         JSON workload of read-only PROFILE query pairs
   -database string
         Spanner database resource for --capture
+  -fixture string
+        JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs
   -repeat int
         measured rounds per --capture pair; even rounds run the candidate first (default 1)
   -warmup int
@@ -1146,8 +1148,56 @@ A measured zero is valid. With no valid samples the three statistics are `null`.
 number of valid observations the median is the average of the middle two.
 The summary excludes warmups. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
 
-For write comparisons, use saved DML captures. A backend-omitted
-`seek_count` remains `null` in the raw scan metrics.
+A backend-omitted `seek_count` remains `null` in the raw scan metrics.
+
+### Capture a seeded workload on Omni
+
+Use `--fixture` to profile reads and rollback-isolated `UPDATE` and `DELETE`
+pairs on a dedicated Omni database. The command starts the bundled pinned
+Omni image with Docker, creates a random database, and cleans up both at
+exit. It starts its own container even when an attached endpoint is
+configured. Use `--database` for read-only capture on an existing database.
+The two flags are mutually exclusive. A fixture run fails if
+`SPANNER_EMULATOR_HOST` is set, because it could redirect the client.
+
+Save the schema and parameter-free seed DML as `fixture.json`. Seed statements
+run in one transaction. An optional read-only `seed_check` verifies the same
+row multiset before and after the workload. Its optional `expected_rows`
+field lists the expected rows as JSON arrays in Spanner REST value encoding.
+
+```json
+{
+  "version": "v1alpha1",
+  "ddl": [
+    "CREATE TABLE Samples (Id INT64 NOT NULL, Seq INT64 NOT NULL, Payload STRING(MAX)) PRIMARY KEY (Id)",
+    "CREATE INDEX SamplesBySeq ON Samples(Seq)"
+  ],
+  "seed": [
+    "INSERT INTO Samples (Id, Seq, Payload) SELECT n, n, CONCAT('payload-', CAST(n AS STRING)) FROM UNNEST(GENERATE_ARRAY(1, 1000)) AS n"
+  ],
+  "seed_check": {"sql": "SELECT Id, Seq, Payload FROM Samples ORDER BY Id"}
+}
+```
+
+```sh
+spanner-query-gen profile-compare --capture workload.json \
+  --fixture fixture.json --warmup 1 --repeat 4
+```
+
+Use the usual workload manifest and typed bindings. Both sides of a pair
+use the same statement kind and DML verb. Read pairs share one snapshot.
+Every DML side and round starts from the committed seed in its own
+transaction and rolls back after capture. Count-only DML compares affected
+row counts. A `THEN RETURN` pair also compares the typed returned rows, which
+attests to the selected projection. Other write effects and commit behavior
+require separate checks. Keep DML results small enough for one Spanner
+`ExecuteSql` response.
+
+The report includes the runtime identity, fixture hash, and optional seed
+check. The command emits a report after successful setup, matching
+results, and successful rollback, seed verification, and cleanup. For
+application-owned transaction boundaries and prewrite reads, see
+[Plan-report investigations](#plan-report-investigations).
 
 ## Closed SQL choices
 

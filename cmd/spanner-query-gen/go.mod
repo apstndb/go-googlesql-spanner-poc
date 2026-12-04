@@ -7,6 +7,7 @@ require (
 	github.com/apstndb/spanalyzer v0.2.2-0.20261203103457-78028f53133c
 	github.com/apstndb/spanemuboost v0.4.12
 	github.com/cloudspannerecosystem/memefish v0.9.0
+	github.com/googleapis/gax-go/v2 v2.27.0
 	github.com/moby/moby/api v1.57.0
 	github.com/testcontainers/testcontainers-go v0.45.0
 	google.golang.org/api v0.317.0
@@ -56,7 +57,6 @@ require (
 	github.com/google/s2a-go v0.1.11 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.25 // indirect
-	github.com/googleapis/gax-go/v2 v2.27.0 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e // indirect
 	github.com/magiconair/properties v1.18.12 // indirect

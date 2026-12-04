@@ -92,7 +92,7 @@ func TestProfileReadWorkloadValidation(t *testing.T) {
 		{"reject duplicate execution field", strings.Replace(base, `"bindings"`, `"baseline_execution_sql":"SELECT @id AS id","Baseline_Execution_SQL":"SELECT @id AS id","bindings"`, 1), "duplicate field"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := readProfileWorkload([]byte(tt.manifest))
+			got, err := readProfileWorkload([]byte(tt.manifest), false)
 			if tt.want == "" {
 				if err != nil || len(got) != 1 || len(got[0].params) != 1 {
 					t.Fatalf("valid pair: %v, %v", got, err)

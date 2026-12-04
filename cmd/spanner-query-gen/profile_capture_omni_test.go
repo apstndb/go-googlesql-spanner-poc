@@ -146,7 +146,7 @@ CREATE INDEX BySeq ON SampleItems(Seq);`
 		}
 		for k, sample := range pair.Samples {
 			first := []string{"baseline", "candidate", "baseline", "candidate"}[k]
-			if sample.Round != k+1 || sample.First != first || !sample.OrderedEqual ||
+			if sample.Round != k+1 || sample.First != first || sample.OrderedEqual == nil || !*sample.OrderedEqual ||
 				sample.Baseline.RowsScanned == nil || sample.Candidate.RowsScanned == nil {
 				t.Errorf("%s sample %d: %+v", pair.CaseID, k+1, sample)
 			}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -125,6 +126,7 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	batch := fs.String("batch", "", "JSON manifest of PROFILE capture pairs")
 	capture := fs.String("capture", "", "JSON workload of read-only PROFILE query pairs")
 	database := fs.String("database", "", "Spanner database resource for --capture")
+	fixture := fs.String("fixture", "", "JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs")
 	warmup := fs.Int("warmup", 0, "unreported warmup rounds per --capture pair")
 	repeat := fs.Int("repeat", 1, "measured rounds per --capture pair; even rounds run the candidate first")
 	if err := fs.Parse(args); err != nil {
@@ -146,6 +148,9 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	if *warmup < 0 || *repeat < 1 {
 		return errors.New("--warmup must be at least 0 and --repeat at least 1")
 	}
+	if err := profileFixtureFlagError(*fixture, *database, *capture); err != nil {
+		return err
+	}
 	if *capture != "" {
 		if *baseline != "" || *candidate != "" || *batch != "" {
 			return errors.New("--capture cannot be combined with --batch, --baseline, or --candidate")
@@ -155,7 +160,13 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 		if *warmup != 0 || *repeat != 1 {
 			schedule = &profileSchedule{Warmup: *warmup, Repeat: *repeat, Order: profileAlternatingOrder}
 		}
-		report, err := captureAndCompareProfiles(*database, *capture, schedule)
+		var report profileBatchComparison
+		var err error
+		if *fixture != "" {
+			report, err = captureSeededProfiles(context.Background(), *fixture, *capture, schedule, defaultProfileSeededDeps())
+		} else {
+			report, err = captureAndCompareProfiles(*database, *capture, schedule)
+		}
 		if err != nil {
 			return err
 		}
