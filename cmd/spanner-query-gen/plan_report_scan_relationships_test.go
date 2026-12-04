@@ -36,7 +36,7 @@ func loadPlanReportPrimaryKeyFixture(t *testing.T) *spannerpb.QueryPlan {
 func planReportPrimaryKeyFixturePath(t *testing.T, plan *spannerpb.QueryPlan, targets []plancontract.ScanTarget) planReportAccessPath {
 	t.Helper()
 	paths := planReportAccessPaths(plan, targets)
-	annotateScanRelationships("SELECT Payload FROM Records@{FORCE_INDEX=RecordsByTag} WHERE Tag=@tag", plan, paths)
+	annotateScanRelationships("SELECT Payload FROM Records@{FORCE_INDEX=RecordsByTag} WHERE Tag=@tag", plan, paths, targets)
 	i := slices.IndexFunc(paths, func(p planReportAccessPath) bool { return p.ScanIndex == 31 })
 	if i < 0 {
 		t.Fatal("base scan missing")

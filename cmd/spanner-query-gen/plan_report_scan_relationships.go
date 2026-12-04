@@ -9,7 +9,11 @@ import (
 	"github.com/cloudspannerecosystem/memefish/ast"
 )
 
-func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []planReportAccessPath) {
+// annotateScanRelationships adds logical hints and physical lineage to the
+// access paths. declared holds the scan targets of the target's own catalog:
+// its DDL tables resolve table references even when the optimizer removed
+// their scans, for example by join elimination over a foreign key.
+func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []planReportAccessPath, declared []plancontract.ScanTarget) {
 	if len(paths) == 0 {
 		return
 	}
@@ -18,6 +22,15 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 		if path.BaseTable != "" {
 			visible[strings.ToLower(path.BaseTable)] = true
 		}
+	}
+	for _, target := range declared {
+		name := strings.ToLower(target.Name)
+		// Builtin system tables are views over metadata, not DDL tables.
+		if target.Kind != "table" || name == "" ||
+			strings.HasPrefix(name, "information_schema.") || strings.HasPrefix(name, "spanner_sys.") {
+			continue
+		}
+		visible[name] = true
 	}
 	counts, repeated := scanRelationshipOccurrences(sql, visible)
 	lineage := newScanLineage(plan, paths)
@@ -56,8 +69,12 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 // another reference's index scan. repeated identifies tables whose references
 // all sit in one SELECT block's FROM clause.
 //
-// A visible table has a base-table scan in the PLAN. Views, TVFs, GRAPH_TABLE
-// and other sources that can hide references suppress counts and logical hints.
+// A visible table has a base-table scan in the PLAN or is a DDL table of the
+// target's catalog. Views, synonyms, TVFs, GRAPH_TABLE and other sources that
+// can hide references suppress counts and logical hints. A two-part path is a
+// schema-qualified table only when its first part names no range variable or
+// alias in the statement; otherwise it can be a correlated array path such as
+// s.Arr that happens to spell a declared table.
 // WITH and pipe syntax can also hide references through reuse, so report no
 // statement-wide count for those forms.
 func scanRelationshipOccurrences(sql string, visible map[string]bool) (counts map[string]int, repeated map[string]bool) {
@@ -75,12 +92,20 @@ func scanRelationshipOccurrences(sql string, visible map[string]bool) (counts ma
 	selects := map[*ast.Select]map[string]int{}
 	opaque, nested := false, false
 	reference := func(name string) { counts[strings.ToLower(name)]++ }
+	// Range variables: table names, implicit path tail names, CTE names and
+	// FROM aliases anywhere in the statement. Scopes are not resolved, so a
+	// qualifier that names one in any scope fails closed, even when the name is
+	// not visible at the path. Select-list aliases cannot qualify a FROM path.
+	ranges := map[string]bool{}
+	selectAliases := map[*ast.AsAlias]bool{}
+	var qualifiers []string
 	ast.Inspect(stmt, func(node ast.Node) bool {
 		switch n := node.(type) {
 		case *ast.With:
 			nested = true
 			for _, cte := range n.CTEs {
 				shadowed[strings.ToLower(cte.Name.Name)] = true
+				ranges[strings.ToLower(cte.Name.Name)] = true
 			}
 		case *ast.Query:
 			if len(n.PipeOperators) != 0 {
@@ -88,11 +113,32 @@ func scanRelationshipOccurrences(sql string, visible map[string]bool) (counts ma
 			}
 		case *ast.TVFCallExpr, *ast.GraphTableExpr:
 			opaque = true
+		case *ast.Alias:
+			selectAliases[n.As] = true
+		case *ast.AsAlias:
+			if !selectAliases[n] {
+				ranges[strings.ToLower(n.Alias.Name)] = true
+			}
 		case *ast.TableName:
 			reference(n.Table.Name)
+			ranges[strings.ToLower(n.Table.Name)] = true
 		case *ast.PathTableExpr:
-			if len(n.Path.Idents) == 2 {
-				reference(n.Path.Idents[0].Name + "." + n.Path.Idents[1].Name)
+			ids := n.Path.Idents
+			// Without AS, a path's last part is its implicit range variable
+			// (FROM app.Records, Records.Arr). WITH OFFSET applies only to
+			// arrays, and its default name is offset.
+			if n.As == nil {
+				ranges[strings.ToLower(ids[len(ids)-1].Name)] = true
+			}
+			if n.WithOffset != nil {
+				opaque = true
+				if n.WithOffset.As == nil {
+					ranges["offset"] = true
+				}
+			}
+			if len(ids) == 2 {
+				reference(ids[0].Name + "." + ids[1].Name)
+				qualifiers = append(qualifiers, strings.ToLower(ids[0].Name))
 			} else {
 				opaque = true
 			}
@@ -114,6 +160,11 @@ func scanRelationshipOccurrences(sql string, visible map[string]bool) (counts ma
 	})
 	for name := range counts {
 		if !visible[name] && !shadowed[name] {
+			opaque = true
+		}
+	}
+	for _, qualifier := range qualifiers {
+		if ranges[qualifier] {
 			opaque = true
 		}
 	}

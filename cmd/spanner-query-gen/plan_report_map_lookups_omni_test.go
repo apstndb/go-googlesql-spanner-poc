@@ -85,7 +85,7 @@ func TestIntegrationPlanReportMapLookupsOnOmni(t *testing.T) {
 				}
 			}
 			paths := planReportAccessPaths(plan, mapLookupTargets)
-			annotateScanRelationships(stmt.SQL, plan, paths)
+			annotateScanRelationships(stmt.SQL, plan, paths, mapLookupTargets)
 			lookups := 0
 			for _, path := range paths {
 				if path.ScanTargetKind != "table" || path.LeadingEqualityPrefix == nil ||

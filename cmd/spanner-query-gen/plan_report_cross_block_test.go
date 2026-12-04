@@ -51,7 +51,7 @@ var crossBlockLookups = []struct {
 func crossBlockRelationships(t *testing.T, sql string, plan *spannerpb.QueryPlan, wantRefs int) map[int32]string {
 	t.Helper()
 	paths := planReportAccessPaths(plan, mapLookupTargets)
-	annotateScanRelationships(sql, plan, paths)
+	annotateScanRelationships(sql, plan, paths, mapLookupTargets)
 	got := map[int32]string{}
 	for _, path := range paths {
 		if path.ScanTargetKind == "table" && path.BaseTable == "Logs" {

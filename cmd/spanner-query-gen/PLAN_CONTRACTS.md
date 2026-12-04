@@ -946,9 +946,22 @@ single SELECT block can report `self_join_input`.
 across the statement. A scalar subquery, a `STRUCT IN` semi-join, and sibling
 `UNION` branches can all reference a table twice. With references in different
 blocks, the report leaves `relationship_hint` and `source_index_scan` unset
-and retains `physical_source_index_scan` where lineage is proven. Views,
-TVFs, and `GRAPH_TABLE` can hide references. The report omits statement-wide
-counts when it encounters those opaque sources, `WITH`, or pipe syntax.
+and retains `physical_source_index_scan` where lineage is proven.
+
+Scan-relationship analysis resolves declared base tables in the target's DDL
+catalog alongside scans in the plan. Join elimination can remove a declared
+table's scan while preserving logical annotations on the remaining scans.
+For example, on Omni 2026.r4-lts.3 with optimizer version 9, an enforced
+foreign key with a non-null child key let the optimizer remove the parent
+join from a child self-join. The remaining child scan still reports
+`logical_table_reference_count: 2` and `self_join_input`.
+[Join-elimination fixtures](plan_report_join_elimination_test.go)
+
+Views, TVFs, `GRAPH_TABLE`, unresolved names, and paths that could refer to
+an array through a range variable can hide or change which table a query
+reads. The report omits logical annotations for those queries. It also omits
+statement-wide counts for `WITH` and pipe syntax. Physical lineage remains
+available wherever the plan supports it.
 
 When tracing through an inner `Cross Apply` or `Distributed Cross Apply`, an
 undeclared slot passes through unchanged, and a `Batch` or `Map` output must
