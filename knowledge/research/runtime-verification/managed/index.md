@@ -89,6 +89,7 @@ observation date.
 | 2026-12-01 JST, GoogleSQL | Follow-up | Matched Omni across all 42 phase pairs for 14 mixed DML and buffered Mutation cases, including ordinary non-unique indexes. | [Indexed CommitStats](../mixed-disjoint-key-bounds-20261112.md#managed-and-omni-calibration-december-1) |
 | 2026-12-03 JST, GoogleSQL | First coverage | Generated Go reads failed to decode three unnamed projections. Naming the fields returned 1, 1 and 2 rows. | [Unnamed result fields](../unnamed-generated-reads-20261203.md) |
 | 2026-12-04 JST, GoogleSQL | Follow-up | Four Singers surname updates measured 2 or 4 mutation units, matching the bounds and both estimates with old-row facts. | [Singers CommitStats](../singers-mutation-count-managed-20261204.md) |
+| 2026-12-04 13:05–13:09 UTC, GoogleSQL | Follow-up | Four PROFILE cases on each index layout and all nine DML commit counts matched the retained Omni fixture. SELECT scanned 1000 / 2 / 1 rows without an index, with a regular index and with a covering index. | [Index layout comparison](../managed-profile-schema-20261204.md) |
 
 ## Publication and source context
 

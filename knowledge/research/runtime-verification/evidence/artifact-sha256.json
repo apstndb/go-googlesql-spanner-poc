@@ -2811,6 +2811,13 @@
     "googlesql-feature-on-20261202/cases.json": "43a598b924fe469f57a8bf8c7e874ea6f9a4866293f481c7b50cfffa424d71e4",
     "googlesql-feature-on-20261202/grouping-cases.json": "00f67aac5f48fa2ed3e0b5b6b2e8cc973b69d3ec375ae2696feb302d4eaf678d",
     "googlesql-feature-on-20261202/grouping-results.json": "0102f5fdfa92dbdb65291900b57c193b206c09718e6e48b006cda7166c6a0dca",
-    "googlesql-feature-on-20261202/results.json": "b0b9d00651565947abdf6233beb18d3a55c10d0faae143b114a1511bafe619b8"
+    "googlesql-feature-on-20261202/results.json": "b0b9d00651565947abdf6233beb18d3a55c10d0faae143b114a1511bafe619b8",
+    "managed-profile-schema-20261204/fixture/baseline.sql": "aa136d7efbb24941b5b39e44f3acf11ae07fe06be9351826d5e8a764903738d2",
+    "managed-profile-schema-20261204/fixture/candidate-storing.sql": "70afbb104fe16e17837aa26601e49a0166d0949af0b07cac500915b9899488da",
+    "managed-profile-schema-20261204/fixture/candidate.sql": "8d517ebd47c93ab2e18d789d351c5003df982181c0170d57faf15ad730a2b38f",
+    "managed-profile-schema-20261204/fixture/seed.json": "3545b18b8275479c2b9104ef24b4d4eb75f4219134e008ac44ac997d19f0a783",
+    "managed-profile-schema-20261204/fixture/workload.json": "c1a352a038de777f8cbc0197c1da7cc2babbb1c3336ff2fb69c2c9778a6bf75b",
+    "managed-profile-schema-20261204/observations.json": "13434553f13d0369f58472d313eeaf617d581bd1287e598b8cc48d513ca3372f",
+    "managed-profile-schema-20261204/probe.go.txt": "f68d15711bfe89c5b70651a67b07ffe1b803c8d83818eb6b53c92a7b5bd22e84"
   }
 }
