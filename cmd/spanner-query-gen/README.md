@@ -547,19 +547,19 @@ Usage of spanner-query-gen plan-report:
 
 ## Plan-report investigations
 
-Use a structural `PLAN` to inspect how Spanner reads a table, and use completed `PROFILE` results to measure how much it reads for specific data and parameter bindings. Keep performance factors separate: execution statistics depend on data distribution and bindings, an omitted `seek_count` remains `null` for unavailable measurements, and repeated `PROFILE` elapsed times can reflect initial execution state, so base latency comparisons on repeated measurements over representative data.
+Choose the investigation path that matches the question.
 
-For `PLAN` investigations without generated Go readers, `vet --plan-only` keeps `unnamed-spanner-result-field` and `unsupported-spanner-result-shape` as visible, nonsuppressible warnings while leaving all other `vet` errors strict. Run plain `vet` (and `generate` or `check`) when validating a config for Go reader generation; `plan-report` can still acquire structural plans when those reader diagnostics appear.
+1. **Structural `PLAN` and measured `PROFILE`.** Use `PLAN` to inspect access paths. Use completed `PROFILE` results on representative data and bindings to compare scan work and latency. Execution statistics depend on the data distribution and bindings. Check scan counts alongside repeated timings, which can vary with the initial execution state. An omitted `seek_count` appears as `null`. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
+2. **`PLAN`-only config validation (`vet --plan-only`):** For `PLAN` investigations without generated Go readers, `vet --plan-only` keeps `unnamed-spanner-result-field` and `unsupported-spanner-result-shape` as visible, nonsuppressible warnings while leaving all other `vet` errors strict. Run plain `vet` (and `generate` or `check`) when validating a config for Go reader generation. `plan-report` can acquire structural plans when those reader diagnostics appear.
+3. **SQL extraction fidelity and mixed-script DDL classification:** Preserve honest source provenance without guessing or fabricating clauses such as `ORDER BY 1`:
+   - Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to separate DDL for `catalogs[].ddl` from DML and queries to inspect individually.
+   - Represent finite sets of allowed application predicates and sort options with `sql_choice` and `orderby_choice`, record open-ended fragments as `unanalysed` source ranges, and split distinct result or DML shapes (including different `INSERT` column lists) into separate query names.
+   - If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and can add, remove, or alter a `Sort`. Record that substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) | [Closed SQL choices](#closed-sql-choices) | [SQL extraction provenance](#sql-extraction-provenance)
+4. **Application-owned mutation commit boundaries and prewrite `SELECT`s:** Per-operation `mutation_counts` depend on schema and row facts, while the application defines which writes share a transaction and commit boundary. Supply a complete transaction to `spanner-analyzer --mode mutation_count --mutation-transaction-file` to analyze that batch, and register any prewrite `SELECT` (executed before buffering a `Mutation`) as its own `plan-report` query target to inspect its scans. [Runnable mutation-count workflow](#runnable-mutation-count-workflow) | [Mutation-count analysis](../../knowledge/concepts/mutation-count-analysis.md)
 
-When inspecting mixed SQL scripts or extracted application SQL, preserve honest source provenance and avoid fabricating clauses such as `ORDER BY 1`:
+In `plan-report` output, `outer_guard` (values supplied outside the scan) and `exclusion` (excluded key values) do not contribute an equality to `leading_equality_prefix`. For a base-table lookup, `physical_source_index_scan` identifies the same-table secondary-index scan when every primary-key operand is accounted for and at least one traces to that index. The scan can also carry `self_join_input`. To vary the index for a single table occurrence in a query, pass `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) | [Compare index choices](#compare-index-choices)
 
-- Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to separate DDL for `catalogs[].ddl` from DML and queries to inspect individually.
-- Represent finite sets of allowed application predicates and sort options with `sql_choice` and `orderby_choice`, record open-ended fragments as `unanalysed` source ranges, and give distinct result or DML shapes (including different `INSERT` column lists) separate query names.
-- If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and can add, remove, or alter a `Sort`; record that substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) | [Closed SQL choices](#closed-sql-choices) | [SQL extraction provenance](#sql-extraction-provenance)
-
-In `plan-report` output, `outer_guard` (values supplied outside the scan) and `exclusion` (excluded key values) do not contribute an equality to `leading_equality_prefix`. For a base-table lookup, `physical_source_index_scan` identifies the same-table secondary-index scan when every primary-key operand is accounted for and at least one traces to that index; the scan can also carry `self_join_input`. To vary the index for a single table occurrence in a query, pass `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) | [Compare index choices](#compare-index-choices)
-
-Treat specific plan shapes as observations of a given schema, hint, and runtime rather than universal optimizer rules inferred from a predicate or uniqueness alone. On Omni `2026.r4-lts.3` (optimizer version 9), we observed:
+Treat specific plan shapes as observations of a given schema, hint, and runtime rather than universal optimizer rules inferred from uniqueness or a predicate alone. On Omni `2026.r4-lts.3` (optimizer version 9), we observed:
 
 - **Apply join:** both plans forced `_BASE_TABLE` on the outer table. Equality on a nullable column indexed by a unique index remained a residual predicate and produced non-batched `Cross Apply`. The counterpart with a non-unique index produced `Create Batch` and `BatchScan`.
 - **`MAX(Low)`:** an ascending index on `(Low, High)` produced an `IndexScan` and `Aggregate` without `Limit`, whereas `(Low DESC, High)` included a `Limit`.
@@ -573,8 +573,6 @@ A non-covering index can read each matching row twice, once in the index and onc
 | --- | --- | --- | --- | --- |
 | `990` | 1% | `10` | `1000` | `20` (`10 + 10`) |
 | `100` | 90% | `900` | `1000` | `1800` (`900 + 900`) |
-
-For writes, per-operation `mutation_counts` depend on schema and row facts, while the application defines transaction and commit boundaries. Supply a complete transaction to `spanner-analyzer --mode mutation_count --mutation-transaction-file` to analyze that batch, and register any prewrite `SELECT` (executed before buffering a `Mutation`) as its own `plan-report` query target to inspect its scans. [Runnable mutation-count workflow](#runnable-mutation-count-workflow) | [Mutation-count analysis](../../knowledge/concepts/mutation-count-analysis.md)
 
 ## Compare index choices
 
@@ -625,8 +623,10 @@ without forwarding output slots for provenance. A scan can also carry a logical
 statement when the references are visible. A scalar subquery or two `UNION`
 branches can each produce a count of two. If the optimizer eliminates a
 join to a declared table, the remaining scans can still report their
-logical annotations. Read the physical source on its own when the logical
-relationship is ambiguous.
+logical annotations. The report also resolves CTEs, simple pipe queries, and
+`UPDATE`/`DELETE` targets. CTE reuse can leave the logical count unavailable.
+Read the physical source on its own when the logical relationship is
+ambiguous.
 See the attribution rules in [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates).
 For latency and rows read, use `PROFILE` on
 representative data and `profile-compare` for captured reads.

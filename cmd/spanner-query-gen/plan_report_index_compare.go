@@ -16,36 +16,6 @@ type comparisonTable struct {
 	hint        **ast.Hint
 }
 
-func comparisonTables(expr ast.TableExpr) ([]comparisonTable, error) {
-	var name string
-	var alias *ast.AsAlias
-	var hint **ast.Hint
-	switch t := expr.(type) {
-	case *ast.TableName:
-		name, alias, hint = t.Table.Name, t.As, &t.Hint
-	case *ast.PathTableExpr:
-		if len(t.Path.Idents) != 2 || t.WithOffset != nil {
-			return nil, fmt.Errorf("expected a schema-qualified table")
-		}
-		name = t.Path.Idents[0].Name + "." + t.Path.Idents[1].Name
-		alias, hint = t.As, &t.Hint
-	case *ast.Join:
-		left, err := comparisonTables(t.Left)
-		if err != nil {
-			return nil, err
-		}
-		right, err := comparisonTables(t.Right)
-		return append(left, right...), err
-	default:
-		return nil, fmt.Errorf("index comparison requires direct table sources")
-	}
-	ref := name
-	if alias != nil {
-		ref = alias.Alias.Name
-	}
-	return []comparisonTable{{name, ref, hint}}, nil
-}
-
 type indexPlanVariant struct{ label, sql string }
 
 func indexPlanVariants(input, table string, occurrence int, targets []plancontract.ScanTarget) ([]indexPlanVariant, error) {
