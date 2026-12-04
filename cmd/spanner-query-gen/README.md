@@ -927,6 +927,8 @@ Usage of spanner-query-gen profile-compare:
         JSON workload of read-only PROFILE query pairs
   -database string
         Spanner database resource for --capture
+  -fixture string
+        JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs
   -repeat int
         measured rounds per --capture pair; even rounds run the candidate first (default 1)
   -warmup int

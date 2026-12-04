@@ -22,10 +22,13 @@ type profileBatchManifest struct {
 }
 
 type profileBatchComparison struct {
-	Version       string              `json:"version"`
-	ReadTimestamp *time.Time          `json:"read_timestamp,omitempty"`
-	Schedule      *profileSchedule    `json:"schedule,omitempty"`
-	Comparisons   []profileComparison `json:"comparisons"`
+	Version       string           `json:"version"`
+	ReadTimestamp *time.Time       `json:"read_timestamp,omitempty"`
+	Schedule      *profileSchedule `json:"schedule,omitempty"`
+	// Runtime and Fixture are set by the seeded --fixture mode.
+	Runtime     *planReportBackendIdentity `json:"runtime,omitempty"`
+	Fixture     *profileFixtureReceipt     `json:"fixture,omitempty"`
+	Comparisons []profileComparison        `json:"comparisons"`
 }
 
 func decodeProfilePairManifest(data []byte, manifest any) error {
