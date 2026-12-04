@@ -21,14 +21,26 @@ type profileBatchManifest struct {
 	Pairs   []profilePairFiles `json:"pairs"`
 }
 
+type profileSideTimestamps struct {
+	Baseline  *time.Time `json:"baseline"`
+	Candidate *time.Time `json:"candidate"`
+}
+
 type profileBatchComparison struct {
 	Version       string           `json:"version"`
 	ReadTimestamp *time.Time       `json:"read_timestamp,omitempty"`
 	Schedule      *profileSchedule `json:"schedule,omitempty"`
 	// Runtime and Fixture are set by the seeded --fixture mode.
-	Runtime     *planReportBackendIdentity `json:"runtime,omitempty"`
-	Fixture     *profileFixtureReceipt     `json:"fixture,omitempty"`
-	Comparisons []profileComparison        `json:"comparisons"`
+	Runtime *planReportBackendIdentity `json:"runtime,omitempty"`
+	Fixture *profileFixtureReceipt     `json:"fixture,omitempty"`
+	// Mode is "schema_pair" when --baseline-ddl and --candidate-ddl ran the
+	// workload against two databases; it is omitted otherwise.
+	Mode    string                    `json:"mode,omitempty"`
+	Schemas *profileSchemaPairReceipt `json:"schemas,omitempty"`
+	// ReadTimestamps replaces ReadTimestamp when each side read its own
+	// database.
+	ReadTimestamps *profileSideTimestamps `json:"read_timestamps,omitempty"`
+	Comparisons    []profileComparison    `json:"comparisons"`
 }
 
 func decodeProfilePairManifest(data []byte, manifest any) error {

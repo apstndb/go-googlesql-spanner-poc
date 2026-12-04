@@ -24,7 +24,7 @@ func TestReadProfileSeedFixture(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "fixture.json")
 	writeTestFile(t, path, seededFixtureJSON)
-	fixture, err := readProfileFixture(path)
+	fixture, err := readProfileFixture(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestReadProfileSeedFixture(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeTestFile(t, path, tc.body)
-			if _, err := readProfileFixture(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := readProfileFixture(path, false); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
@@ -211,9 +211,9 @@ func TestProfileScheduleDMLRounds(t *testing.T) {
 		}
 		return p
 	}
-	sequence := func(profiles ...*loadedProfile) func(string, string) (*loadedProfile, error) {
+	sequence := func(profiles ...*loadedProfile) func(int, string, string) (*loadedProfile, error) {
 		calls := 0
-		return func(string, string) (*loadedProfile, error) {
+		return func(int, string, string) (*loadedProfile, error) {
 			p := profiles[min(calls/2, len(profiles)-1)]
 			calls++
 			return p, nil

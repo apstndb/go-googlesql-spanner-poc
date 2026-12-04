@@ -63,6 +63,9 @@ type profileSeedCheckReceipt struct {
 	// UnchangedAfterWorkload is true in every report: a changed seed fails
 	// the command.
 	UnchangedAfterWorkload bool `json:"unchanged_after_workload"`
+	// EqualAcrossSchemas is true in every schema-pair report: both databases
+	// returned the same rows before the workload, or the command failed.
+	EqualAcrossSchemas *bool `json:"equal_across_schemas,omitempty"`
 }
 
 type preparedProfileFixture struct {
@@ -71,7 +74,10 @@ type preparedProfileFixture struct {
 	expected []string
 }
 
-func readProfileFixture(path string) (preparedProfileFixture, error) {
+// readProfileFixture reads a --fixture file. With externalDDL the DDL comes
+// from --baseline-ddl and --candidate-ddl, so the fixture's ddl must be
+// omitted or empty and a seed_check is required.
+func readProfileFixture(path string, externalDDL bool) (preparedProfileFixture, error) {
 	var out preparedProfileFixture
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -89,7 +95,14 @@ func readProfileFixture(path string) (preparedProfileFixture, error) {
 	if err := decodeProfilePairManifest(data, &out.profileSeedFixture); err != nil {
 		return out, fmt.Errorf("invalid PROFILE fixture: %w", err)
 	}
-	if out.Version != "v1alpha1" || len(out.DDL) == 0 {
+	switch {
+	case out.Version != "v1alpha1":
+		return out, errors.New("PROFILE fixture requires version v1alpha1")
+	case externalDDL && len(out.DDL) != 0:
+		return out, errors.New("PROFILE fixture ddl is ambiguous with --baseline-ddl and --candidate-ddl; omit it or leave it empty")
+	case externalDDL && out.SeedCheck == nil:
+		return out, errors.New("--baseline-ddl and --candidate-ddl require a fixture seed_check to show both databases start from the same rows")
+	case !externalDDL && len(out.DDL) == 0:
 		return out, errors.New("PROFILE fixture requires version v1alpha1 and at least one ddl statement")
 	}
 	if _, ok := fields["seed"]; !ok || out.Seed == nil {
@@ -141,7 +154,7 @@ func readProfileFixture(path string) (preparedProfileFixture, error) {
 // profileSeededDeps lets tests replace the runtime and the fixture database.
 type profileSeededDeps struct {
 	Runtime planReportRuntimeDeps
-	Open    func(context.Context, spanemuboost.RuntimeHandle, preparedProfileFixture) (*spanemuboost.Clients, error)
+	Open    func(ctx context.Context, runtime spanemuboost.RuntimeHandle, ddl, seed []string) (*spanemuboost.Clients, error)
 }
 
 func defaultProfileSeededDeps() profileSeededDeps {
@@ -156,26 +169,111 @@ func defaultProfileSeededDeps() profileSeededDeps {
 // openProfileFixtureClients creates a random database with the fixture DDL
 // and seed. spanemuboost applies the seed in one transaction and drops the
 // database it created when that fails; ForceSchemaTeardown drops it on Close.
-func openProfileFixtureClients(ctx context.Context, runtime spanemuboost.RuntimeHandle, fixture preparedProfileFixture) (*spanemuboost.Clients, error) {
+func openProfileFixtureClients(ctx context.Context, runtime spanemuboost.RuntimeHandle, ddl, seed []string) (*spanemuboost.Clients, error) {
 	return spanemuboost.OpenClients(ctx, runtime,
 		spanemuboost.EnableDatabaseAutoConfigOnly(),
 		spanemuboost.WithRandomDatabaseID(),
-		spanemuboost.WithSetupDDLs(fixture.DDL),
-		spanemuboost.WithSetupRawDMLs(fixture.Seed),
+		spanemuboost.WithSetupDDLs(ddl),
+		spanemuboost.WithSetupRawDMLs(seed),
 		spanemuboost.ForceSchemaTeardown(),
 	)
+}
+
+// profileSeededDB is one owned fixture database with the clients for read
+// and write captures.
+type profileSeededDB struct {
+	clients *spanemuboost.Clients
+	api     *spannerapi.Client
+	writer  *profileWriter
+}
+
+// openProfileSeededDB creates a fixture database and its PROFILE clients. On
+// error it releases whatever it already created.
+func openProfileSeededDB(ctx context.Context, deps profileSeededDeps, runtime spanemuboost.RuntimeHandle, ddl, seed []string) (_ *profileSeededDB, err error) {
+	clients, err := deps.Open(ctx, runtime, ddl, seed)
+	if err != nil {
+		return nil, fmt.Errorf("create fixture database: %w", err)
+	}
+	db := &profileSeededDB{clients: clients}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, db.close())
+		}
+	}()
+	if db.api, err = spannerapi.NewClient(ctx, clients.ClientOptions()...); err != nil {
+		return nil, err
+	}
+	// Omni accepts only multiplexed sessions.
+	session, err := db.api.CreateSession(ctx, &spannerpb.CreateSessionRequest{Database: clients.DatabasePath(), Session: &spannerpb.Session{Multiplexed: true}})
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+	db.writer = &profileWriter{api: db.api, session: session.GetName()}
+	return db, nil
+}
+
+// close closes the RPC client and then drops the database. It is safe to
+// call more than once.
+func (db *profileSeededDB) close() error {
+	var errs []error
+	if db.api != nil {
+		if err := db.api.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close PROFILE RPC client: %w", err))
+		}
+		db.api = nil
+	}
+	if db.clients != nil {
+		if err := db.clients.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("drop fixture database: %w", err))
+		}
+		db.clients = nil
+	}
+	return errors.Join(errs...)
+}
+
+// startOwnedProfileRuntime applies the guard shared by the seeded modes and
+// always cold-starts the pinned Omni runtime.
+func startOwnedProfileRuntime(deps profileSeededDeps) (planReportRuntimeSelection, error) {
+	if err := checkNoEmulatorHost(); err != nil {
+		return planReportRuntimeSelection{}, err
+	}
+	return selectPlanReportRuntime(planReportOptions{Backend: "omni"}, "", deps.Runtime)
+}
+
+// checkNoEmulatorHost rejects SPANNER_EMULATOR_HOST: the Spanner client
+// libraries redirect to that host when it is set, which could send the
+// captures somewhere other than the owned runtime.
+func checkNoEmulatorHost() error {
+	if host := os.Getenv("SPANNER_EMULATOR_HOST"); host != "" {
+		return fmt.Errorf("--fixture cold-starts its own Omni runtime; unset SPANNER_EMULATOR_HOST (%q)", host)
+	}
+	return nil
+}
+
+// verifyProfileSeedAfter reruns the seed check on a fresh bounded context:
+// the run context may be cancelled, and a failed rollback may leave locks
+// that would block it. Callers clean up whatever it returns.
+func verifyProfileSeedAfter(ctx context.Context, client *spanner.Client, fixture preparedProfileFixture, before *profileSeedCheckReceipt) error {
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), profileRollbackTimeout)
+	defer cancel()
+	after, err := runProfileSeedCheck(checkCtx, client, fixture)
+	switch {
+	case err != nil:
+		return fmt.Errorf("seed check after the workload: %w", err)
+	case before != nil && (after.Rows != before.Rows || after.RowsSHA256 != before.RowsSHA256):
+		return fmt.Errorf("seed check rows changed during the workload (%d rows, now %d)", before.Rows, after.Rows)
+	}
+	return nil
 }
 
 // captureSeededProfiles runs a workload against a fixture database on an
 // owned Omni runtime. It returns a report only when every capture, the seed
 // check and every cleanup succeeded.
 func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string, schedule *profileSchedule, deps profileSeededDeps) (report profileBatchComparison, err error) {
-	// The Spanner client libraries redirect to this host when it is set,
-	// which could send the captures somewhere other than the owned runtime.
-	if host := os.Getenv("SPANNER_EMULATOR_HOST"); host != "" {
-		return report, fmt.Errorf("--fixture cold-starts its own Omni runtime; unset SPANNER_EMULATOR_HOST (%q)", host)
+	if err := checkNoEmulatorHost(); err != nil {
+		return report, err
 	}
-	fixture, err := readProfileFixture(fixturePath)
+	fixture, err := readProfileFixture(fixturePath, false)
 	if err != nil {
 		return report, err
 	}
@@ -187,7 +285,7 @@ func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string
 	if err != nil {
 		return report, err
 	}
-	selected, err := selectPlanReportRuntime(planReportOptions{Backend: "omni"}, "", deps.Runtime)
+	selected, err := startOwnedProfileRuntime(deps)
 	if err != nil {
 		return report, err
 	}
@@ -199,46 +297,20 @@ func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string
 			report = profileBatchComparison{}
 		}
 	}()
-	clients, err := deps.Open(ctx, selected.Runtime, fixture)
-	if err != nil {
-		return report, fmt.Errorf("create fixture database: %w", err)
-	}
-	defer func() {
-		if closeErr := clients.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("drop fixture database: %w", closeErr))
-		}
-	}()
-	api, err := spannerapi.NewClient(ctx, clients.ClientOptions()...)
+	db, err := openProfileSeededDB(ctx, deps, selected.Runtime, fixture.DDL, fixture.Seed)
 	if err != nil {
 		return report, err
 	}
-	defer func() {
-		if closeErr := api.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close PROFILE RPC client: %w", closeErr))
-		}
-	}()
-	// Omni accepts only multiplexed sessions.
-	session, err := api.CreateSession(ctx, &spannerpb.CreateSessionRequest{Database: clients.DatabasePath(), Session: &spannerpb.Session{Multiplexed: true}})
-	if err != nil {
-		return report, fmt.Errorf("create session: %w", err)
-	}
-	before, err := runProfileSeedCheck(ctx, clients.Client, fixture)
+	defer func() { err = errors.Join(err, db.close()) }()
+	before, err := runProfileSeedCheck(ctx, db.clients.Client, fixture)
 	if err != nil {
 		return report, fmt.Errorf("seed check before the workload: %w", err)
 	}
-	report, err = executeProfileWorkload(ctx, clients.Client, &profileWriter{api: api, session: session.GetName()}, pairs, schedule, fixture.digest)
+	target := profileCaptureTarget{client: db.clients.Client, writer: db.writer, fixtureDigest: fixture.digest}
+	report, err = executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, schedule)
 	// The seed is verified after a failed workload too.
-	// It runs on a fresh bounded context: the run context may be cancelled,
-	// and a failed rollback may leave locks that would block it. Cleanup
-	// below proceeds whatever it returns.
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), profileRollbackTimeout)
-	after, checkErr := runProfileSeedCheck(checkCtx, clients.Client, fixture)
-	cancel()
-	switch {
-	case checkErr != nil:
-		err = errors.Join(err, fmt.Errorf("seed check after the workload: %w", checkErr))
-	case before != nil && (after.Rows != before.Rows || after.RowsSHA256 != before.RowsSHA256):
-		err = errors.Join(err, fmt.Errorf("seed check rows changed during the workload (%d rows, now %d)", before.Rows, after.Rows))
+	if checkErr := verifyProfileSeedAfter(ctx, db.clients.Client, fixture, before); checkErr != nil {
+		err = errors.Join(err, checkErr)
 	}
 	if err != nil {
 		return report, err
