@@ -182,7 +182,7 @@ func TestProfileUnscheduledReportShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "schedule") || strings.Contains(string(data), "samples") {
+	if strings.Contains(string(data), "schedule") || strings.Contains(string(data), "samples") || strings.Contains(string(data), "sample_summary") {
 		t.Fatalf("unscheduled report: %s", data)
 	}
 }

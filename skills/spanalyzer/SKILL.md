@@ -48,7 +48,8 @@ Use `profile-compare --batch pairs.json` for saved captures, or
 `profile-compare --capture workload.json --database <resource>` to execute
 read-only query pairs in one snapshot on an existing seeded database.
 Use `--warmup 1 --repeat 4` to discard a warmup pair per binding and collect
-four measured rounds with alternating execution order. Add
+four measured rounds with alternating execution order. Use `sample_summary`
+for min, median, and max of valid timing and row-count observations. Add
 `baseline_execution_sql` or `candidate_execution_sql` when sending a hinted
 variant while preserving its identifying SQL. An omitted `seek_count` appears
 as `null`, including on some base-table back-lookups. Compare latency using

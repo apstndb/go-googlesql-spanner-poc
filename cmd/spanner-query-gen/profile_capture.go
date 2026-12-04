@@ -228,6 +228,7 @@ func captureProfilePair(ctx context.Context, tx *spanner.ReadOnlyTransaction, la
 			Baseline: comparison.Baseline, Candidate: comparison.Candidate,
 		})
 	}
+	first.SampleSummary = summarizeProfileSamples(first.Samples)
 	return first, nil
 }
 

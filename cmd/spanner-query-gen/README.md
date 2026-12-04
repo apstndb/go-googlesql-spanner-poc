@@ -1068,6 +1068,27 @@ Use `--warmup N` (default `0`) and `--repeat N` (default `1`) with `profile-comp
 - **Statement identity vs. executed hints:** `baseline_sql` and `candidate_sql` identify the compared statements, while optional `baseline_execution_sql` and `candidate_execution_sql` supply the exact SQL sent to Spanner (such as adding a `FORCE_INDEX` hint). Execution SQL shares the same typed `bindings`, requires matching server `query_text`, and reports both `sql_sha256` and `execution_sql_sha256` when supplied.
 - **Report shape and interpretation:** At defaults (`--warmup 0 --repeat 1`), the report keeps its standard JSON shape and baseline-first order. When sampling is enabled, the top-level report adds `schedule` (`{warmup, repeat, order: "alternating_baseline_first"}`) and each comparison adds an ordered `samples` array (`[{round, first, ordered_equal, baseline, candidate}]`, with `elapsed_time` and `cpu_time` when reported), while each comparison’s `baseline` and `candidate` metrics describe the first measured pair. Warmup and alternating order help limit cold-start and order bias; when the backend omits `seek_count`, JSON still emits `null`.
 
+### Summarize measured PROFILE samples
+
+For scheduled live capture, each comparison includes `sample_summary` with
+`measured_rounds` and a breakdown for `baseline` and `candidate`. It summarizes
+the measured rounds for `elapsed_time_ms`, `cpu_time_ms`, and `rows_scanned`.
+The raw `samples` still record each run, and the comparison's `baseline` and
+`candidate` metrics still describe the first measured sample.
+
+Each metric reports `valid`, `missing`, `invalid`, `min`, `median`, and `max`,
+with `min`, `median`, and `max` rendered as exact decimals. A raw `null` is
+missing. Timing strings use an unsigned decimal, one space, and one of `usecs`,
+`msecs`, or `secs`. A decimal point requires digits on both sides. The
+summary converts accepted timings to milliseconds. Bare timing numbers and
+unknown units are invalid. `rows_scanned` accepts nonnegative integer counts.
+A measured zero is valid. With no valid samples the three statistics are `null`. For an even
+number of valid observations the median is the average of the middle two.
+The summary excludes warmups. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
+
+For write comparisons, use saved DML captures. A backend-omitted
+`seek_count` remains `null` in the raw scan metrics.
+
 ## Closed SQL choices
 
 For `kind: sql` Spanner queries, `optional: sql_choice` selects exactly one

@@ -83,6 +83,8 @@ type profileComparison struct {
 	// Samples lists the measured rounds of a scheduled capture in execution
 	// order; Baseline and Candidate repeat its first round.
 	Samples []profileSample `json:"samples,omitempty"`
+	// SampleSummary condenses Samples; it is present exactly when they are.
+	SampleSummary *profileSampleSummary `json:"sample_summary,omitempty"`
 }
 
 const profileDMLWarning = "DML profiles match only on the exact affected-row count under the same bindings; " +
