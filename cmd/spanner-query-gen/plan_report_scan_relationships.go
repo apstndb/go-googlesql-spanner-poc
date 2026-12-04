@@ -316,7 +316,7 @@ func dmlTarget(path *ast.Path, as *ast.AsAlias, ranges map[string]bool, qualifie
 
 // directFromTables returns the table sources of a FROM clause made only of
 // tables and joins of tables. Its callers use the nodes to associate each
-// physical table name with its own SELECT block.
+// table reference with its SELECT block.
 func directFromTables(expr ast.TableExpr) ([]ast.Node, bool) {
 	switch t := expr.(type) {
 	case *ast.TableName:

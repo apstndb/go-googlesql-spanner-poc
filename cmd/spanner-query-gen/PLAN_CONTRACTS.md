@@ -961,11 +961,11 @@ join from a child self-join. The remaining child scan still reports
 
 CTE names resolve in their lexical scope. A declared table receives
 `logical_table_reference_count` when each syntactic reference to it has one
-route from the statement through the CTE use chain. A table referenced in an unused or reused definition has no count or
-single-reference candidate. A direct self-join within one textual block can
-still report `self_join_input`. Another table with a clear reference count can keep its own
-annotation. The count describes SQL references. Actual scan executions
-depend on the plan and data.
+route from the statement through the CTE use chain. A table referenced in an
+unused or reused definition has no count or single-reference candidate. A direct
+self-join within one textual block can still report `self_join_input`. Another
+table with a clear reference count can keep its own annotation. The count
+describes SQL references. Actual scan executions depend on the plan and data.
 
 Logical attribution covers `FROM`-first and `SELECT`-based pipe queries with
 parsed `SELECT`, `WHERE`, `AS`, `SET` and `LIMIT` operators. An `UPDATE` or
@@ -973,9 +973,10 @@ parsed `SELECT`, `WHERE`, `AS`, `SET` and `LIMIT` operators. An `UPDATE` or
 subqueries. For example, an update whose target also occurs once in a subquery
 has a count of two. Physical lookup provenance can still be available.
 
-Views, TVFs, `GRAPH_TABLE`, ambiguous table paths, nested DML, and unsupported
-pipe operators leave logical attribution unavailable. The report can still
-emit `physical_source_index_scan` wherever the plan proves the relationship.
+Views, TVFs, `GRAPH_TABLE`, ambiguous table paths, nested DML, `INSERT`,
+and unsupported pipe operators leave logical attribution unavailable.
+The current parser also leaves `WITH RECURSIVE` unavailable. The report can still emit
+`physical_source_index_scan` wherever the plan proves the relationship.
 [GoogleSQL pipe syntax](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/pipe-syntax)
 
 When tracing through an inner `Cross Apply` or `Distributed Cross Apply`, an
