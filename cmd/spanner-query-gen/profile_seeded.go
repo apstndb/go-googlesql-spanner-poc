@@ -212,7 +212,11 @@ func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string
 	if err != nil {
 		return report, err
 	}
-	defer api.Close()
+	defer func() {
+		if closeErr := api.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close PROFILE RPC client: %w", closeErr))
+		}
+	}()
 	// Omni accepts only multiplexed sessions.
 	session, err := api.CreateSession(ctx, &spannerpb.CreateSessionRequest{Database: clients.DatabasePath(), Session: &spannerpb.Session{Multiplexed: true}})
 	if err != nil {
