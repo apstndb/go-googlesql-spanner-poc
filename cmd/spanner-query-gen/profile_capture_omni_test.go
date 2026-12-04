@@ -123,7 +123,7 @@ CREATE INDEX BySeq ON SampleItems(Seq);`
 	}
 
 	var out bytes.Buffer
-	args := []string{"profile-compare", "--capture", workload(index), "--database", db, "--warmup", "1", "--repeat", "3"}
+	args := []string{"profile-compare", "--capture", workload(index), "--database", db, "--warmup", "1", "--repeat", "4"}
 	if err := run(args, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -134,18 +134,18 @@ CREATE INDEX BySeq ON SampleItems(Seq);`
 	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Schedule == nil || *report.Schedule != (profileSchedule{Warmup: 1, Repeat: 3, Order: profileAlternatingOrder}) || report.ReadTimestamp == nil {
+	if report.Schedule == nil || *report.Schedule != (profileSchedule{Warmup: 1, Repeat: 4, Order: profileAlternatingOrder}) || report.ReadTimestamp == nil {
 		t.Fatalf("schedule = %+v, read timestamp %v", report.Schedule, report.ReadTimestamp)
 	}
 	for i, want := range []int{10, 900} {
 		pair := report.Comparisons[i]
-		if pair.ResultRows != want || len(pair.Samples) != 3 ||
+		if pair.ResultRows != want || len(pair.Samples) != 4 ||
 			pair.Baseline.SQLSHA256 != planReportDigest(identity) || pair.Baseline.ExecutionSQLSHA256 != planReportDigest(base) ||
 			pair.Candidate.SQLSHA256 != planReportDigest(identity) || pair.Candidate.ExecutionSQLSHA256 != planReportDigest(index) {
 			t.Fatalf("%s: %+v", pair.CaseID, pair)
 		}
 		for k, sample := range pair.Samples {
-			first := []string{"baseline", "candidate", "baseline"}[k]
+			first := []string{"baseline", "candidate", "baseline", "candidate"}[k]
 			if sample.Round != k+1 || sample.First != first || !sample.OrderedEqual ||
 				sample.Baseline.RowsScanned == nil || sample.Candidate.RowsScanned == nil {
 				t.Errorf("%s sample %d: %+v", pair.CaseID, k+1, sample)
@@ -157,6 +157,22 @@ CREATE INDEX BySeq ON SampleItems(Seq);`
 		if !reflect.DeepEqual(pair.Baseline, pair.Samples[0].Baseline) || !reflect.DeepEqual(pair.Candidate, pair.Samples[0].Candidate) {
 			t.Errorf("%s: top-level metrics are not the first round", pair.CaseID)
 		}
+		// The summary covers the measured rounds only. Timings are present on
+		// every round; rows_scanned is deterministic for one snapshot.
+		summary := pair.SampleSummary
+		if summary == nil || summary.MeasuredRounds != 4 {
+			t.Fatalf("%s: summary %+v", pair.CaseID, summary)
+		}
+		for name, side := range map[string]profileSideSummary{"baseline": summary.Baseline, "candidate": summary.Candidate} {
+			for metric, stat := range map[string]profileStatSummary{"elapsed": side.ElapsedTimeMS, "cpu": side.CPUTimeMS, "rows": side.RowsScanned} {
+				if stat.Valid != 4 || stat.Missing != 0 || stat.Invalid != 0 || stat.Min == nil || stat.Median == nil || stat.Max == nil ||
+					(metric == "rows" && *stat.Min != *stat.Max) {
+					t.Errorf("%s %s %s: %+v", pair.CaseID, name, metric, stat)
+				}
+			}
+		}
+		logged, _ := json.Marshal(summary)
+		t.Logf("%s summary: %s", pair.CaseID, logged)
 	}
 
 	// An execution text that returns other rows fails the whole run.
