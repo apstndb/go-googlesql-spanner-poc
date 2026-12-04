@@ -1076,11 +1076,13 @@ the measured rounds for `elapsed_time_ms`, `cpu_time_ms`, and `rows_scanned`.
 The raw `samples` still record each run, and the comparison's `baseline` and
 `candidate` metrics still describe the first measured sample.
 
-Each metric reports `valid`, `missing`, `invalid`, `min`, `median`, and `max`.
-A raw `null` is missing. Durations with explicit `usecs`, `msecs`, or `secs`
-are converted to milliseconds. Bare timing numbers and unknown units are
-invalid. `rows_scanned` accepts nonnegative integer counts. A measured zero is
-valid. With no valid samples the three statistics are `null`. For an even
+Each metric reports `valid`, `missing`, `invalid`, `min`, `median`, and `max`,
+with `min`, `median`, and `max` rendered as exact decimals. A raw `null` is
+missing. Timing strings use an unsigned decimal, one space, and one of `usecs`,
+`msecs`, or `secs`. A decimal point requires digits on both sides. The
+summary converts accepted timings to milliseconds. Bare timing numbers and
+unknown units are invalid. `rows_scanned` accepts nonnegative integer counts.
+A measured zero is valid. With no valid samples the three statistics are `null`. For an even
 number of valid observations the median is the average of the middle two.
 The summary excludes warmups. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
 
