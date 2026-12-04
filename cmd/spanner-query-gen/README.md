@@ -1088,8 +1088,52 @@ A measured zero is valid. With no valid samples the three statistics are `null`.
 number of valid observations the median is the average of the middle two.
 The summary excludes warmups. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
 
-For write comparisons, use saved DML captures. A backend-omitted
-`seek_count` remains `null` in the raw scan metrics.
+A backend-omitted `seek_count` remains `null` in the raw scan metrics.
+
+### Capture a seeded workload on Omni
+
+Use `--fixture` to profile reads and rollback-isolated `UPDATE` and `DELETE`
+pairs on a dedicated Omni database. This mode starts the pinned Omni
+container, creates a random database, and removes both when the run ends.
+Use `--database` for read-only capture on an existing database. The two flags
+are mutually exclusive. If `SPANNER_EMULATOR_HOST` is set, unset it for the
+fixture run so the client connects to the owned runtime.
+
+Save the schema and explicit seed statements as `fixture.json`. An optional
+read-only `seed_check` verifies that its returned row multiset stays unchanged.
+
+```json
+{
+  "version": "v1alpha1",
+  "ddl": [
+    "CREATE TABLE Samples (Id INT64 NOT NULL, Seq INT64 NOT NULL, Payload STRING(MAX)) PRIMARY KEY (Id)",
+    "CREATE INDEX SamplesBySeq ON Samples(Seq)"
+  ],
+  "seed": [
+    "INSERT INTO Samples (Id, Seq, Payload) SELECT n, n, CONCAT('payload-', CAST(n AS STRING)) FROM UNNEST(GENERATE_ARRAY(1, 1000)) AS n"
+  ],
+  "seed_check": {"sql": "SELECT Id, Seq, Payload FROM Samples"}
+}
+```
+
+```sh
+spanner-query-gen profile-compare --capture workload.json \
+  --fixture fixture.json --warmup 1 --repeat 4
+```
+
+Use the usual workload manifest and typed bindings. Read pairs share one
+snapshot. Every DML side and round starts from the committed seed in its own
+transaction and rolls back after capture. Count-only DML compares affected
+row counts. A `THEN RETURN` pair also compares the typed returned rows, which
+attests to the selected projection. Other write effects and commit behavior
+require separate checks. Keep DML results small enough for one Spanner
+`ExecuteSql` response.
+
+The report includes the runtime identity, fixture hash, and optional seed
+check. An affected-row or result mismatch, rollback failure, or changed seed
+check fails the capture without a comparison report. For application-owned
+transaction boundaries and prewrite reads, see
+[Plan-report investigations](#plan-report-investigations).
 
 ## Closed SQL choices
 
