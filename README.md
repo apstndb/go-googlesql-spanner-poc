@@ -57,14 +57,18 @@ library, CLI, transaction, queue, and measurement workflows.
 
 ### Agent skill (experimental)
 
-Copy the contents of `skills/spanalyzer/` into the directory for your agent.
-Run the [skill examples](skills/spanalyzer/SKILL.md) from a spanalyzer checkout.
+Copy the contents of `skills/spanalyzer/` to the repository directory for
+one checkout or to the user directory for use across projects. Run the
+[skill examples](skills/spanalyzer/SKILL.md) from a spanalyzer checkout.
 
-| Agent | Skill directory | Invocation |
-| --- | --- | --- |
-| Codex | `~/.codex/skills/spanalyzer/` | `$spanalyzer` |
-| Claude Code | `~/.claude/skills/spanalyzer/` | `/spanalyzer` |
-| Antigravity CLI | `~/.gemini/config/skills/spanalyzer/` | `/spanalyzer` |
+| Agent | Repository directory (relative to the repository root) | User directory | Invocation |
+| --- | --- | --- | --- |
+| Codex | `.agents/skills/spanalyzer/` | `~/.agents/skills/spanalyzer/` | `$spanalyzer` |
+| Claude Code | `.claude/skills/spanalyzer/` | `~/.claude/skills/spanalyzer/` | `/spanalyzer` |
+| Antigravity CLI | `.agents/skills/spanalyzer/` | `~/.gemini/config/skills/spanalyzer/` | `/spanalyzer` |
+
+Codex and Antigravity CLI can share one repository copy. The Codex example
+was also verified with the skill in `~/.codex/skills/spanalyzer/`.
 
 With the `Singers` table DDL available, try this prompt in Claude Code or
 Antigravity CLI. In Codex, start it with `$spanalyzer`.

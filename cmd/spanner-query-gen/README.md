@@ -474,6 +474,15 @@ Pass a config-relative `--extraction-manifest FILE` to display caller-supplied S
 }
 ```
 
+For an optional SQL family, an extractor can instead record one origin with
+`target_id: query/<Name>` and `template_sha256`. Hash the decoded inline
+`sql` value as UTF-8, including marker text and any trailing newline, before
+variant expansion. That entry describes the template. Use `sql_sha256` with
+a concrete report target when attesting to exact expanded SQL. Each target ID
+accepts one origin. The canonical variant uses the same `query/<Name>` ID as
+the template. Variants with a distinct ID can have their own exact origins
+alongside the template entry.
+
 Use `verbatim`, `enumerated`, or `substituted` for fidelity. A substitution requires a reason. Source names are logical relative paths. Lines are 1-based and inclusive and may include surrounding non-SQL code. Omit `lines` to identify the whole source. A gap can be reported without any SQL target. The command verifies the target and SQL digest, records the manifest digest, and never opens the declared source paths. A passing plan contract applies to the concrete SQL submitted. Fidelity and gaps remain caller attestations; a missing entry provides no coverage information. Existing target counts and contract evaluations retain their meanings.
 
 Current `plan-report --help` output:
@@ -540,20 +549,31 @@ Usage of spanner-query-gen plan-report:
 
 Use a structural plan to inspect how Spanner reads a table. Use completed profiles to measure how much it read for particular parameter values.
 
-Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to identify the DDL for `catalogs[].ddl` and the DML and queries to inspect separately. Enumerate allowed sort keys, tables, or projections when the application constructs SQL. Give distinct result shapes and different DML shapes (including `INSERT` column lists) separate query names. If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and may add, remove, or alter a Sort. Record the substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) · [Closed SQL choices](#closed-sql-choices) · [SQL extraction provenance](#sql-extraction-provenance).
+For a PLAN investigation, `vet --plan-only` reports
+`unnamed-spanner-result-field` and `unsupported-spanner-result-shape` as
+visible, nonsuppressible warnings. Other `vet` errors remain errors.
+Run plain `vet` to validate a config for Go reader generation.
 
-An `outer_guard` uses values supplied outside the scan. An `exclusion` removes a value from a key range. Neither contributes an equality to the leading prefix. For a base-table lookup, `physical_source_index_scan` gives the plan node index of the same-table secondary-index scan that supplied every primary-key component. The same scan can also carry `self_join_input`. To vary the index for just one occurrence of a table in a query, use `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among the matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) · [Compare index choices](#compare-index-choices).
+Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to identify the DDL for `catalogs[].ddl` and the DML and queries to inspect separately. Enumerate allowed fragments when the application constructs SQL. Use `sql_choice` for supported conditional predicates and `orderby_choice` for finite sort options. Record open-ended fragments as unanalysed source ranges. Give distinct result shapes and different DML shapes (including `INSERT` column lists) separate query names. If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and may add, remove, or alter a Sort. Record the substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) · [Closed SQL choices](#closed-sql-choices) · [SQL extraction provenance](#sql-extraction-provenance).
+
+An `outer_guard` uses values supplied outside the scan. An `exclusion` removes a value from a key range. Neither contributes an equality to the leading prefix. For a base-table lookup, `physical_source_index_scan` gives the plan node index of the same-table secondary-index scan when the report can account for every primary-key component and trace at least one to that index. The same scan can also carry `self_join_input`. To vary the index for just one occurrence of a table in a query, use `--index-compare` with `--index-table` (name or alias) or the 1-based `--index-occurrence` among the matching physical references. [Logical access paths](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) · [Compare index choices](#compare-index-choices).
 
 We observed two optimizer choices on empty tables in Omni `2026.r4-lts.3`, optimizer version 9. With a forced base-table scan on the outer side of an Apply join, equality on a nullable column with a unique index yielded a non-batched Cross Apply. With a non-unique index on that column, the plan included Create Batch and a BatchScan. Both plans read the outer table through the forced base-table scan. In a separate query, `SELECT MAX(Lo)` using a forced ascending index on `(Lo, Hi)` produced an IndexScan and Aggregate with no Limit. Recheck these shapes when changing the schema, hints, or optimizer version. See [Plan-shape pitfalls](PLAN_CONTRACTS.md#plan-shape-pitfalls-for-contract-authors).
 
-A non-covering index can read each match twice, once in the index and once in the table. We ran `SELECT Id, Seq, Payload FROM SampleItems WHERE Seq > @bound ORDER BY Seq` with and without a forced `BySeq(Seq)` index. The table contained 1,000 distinct sequence values from 1 through 1,000. In the same read-only transaction on Omni `2026.r4-lts.3` with optimizer version 9, `profile-compare` confirmed identical ordered results within each pair. See [Compare captured PROFILE results](#compare-captured-profile-results).
+A non-covering index can read each match twice, once in the index and once in
+the table. We observed `SELECT Id, Seq, Payload FROM SampleItems WHERE Seq > @bound ORDER BY Seq`
+with and without a forced `BySeq(Seq)` index on a 1,000-row table in the same
+read-only transaction on Omni `2026.r4-lts.3` (optimizer version 9), comparing
+1% selectivity (`@bound = 990`, 10 rows) and 90% selectivity (`@bound = 100`, 900 rows)
+where `profile-compare` confirmed matching ordered results within each pair.
+See [Compare captured PROFILE results](#compare-captured-profile-results).
 
-| `@bound` | Rows | Baseline `rows_scanned` | `BySeq` `rows_scanned` |
-| --- | --- | --- | --- |
-| `990` | `10` | `1000` | `20` (`10 + 10`) |
-| `100` | `900` | `1000` | `1800` (`900 + 900`) |
+| `@bound` | Selectivity | Rows | Baseline `rows_scanned` | `BySeq` `rows_scanned` |
+| --- | --- | --- | --- | --- |
+| `990` | 1% | `10` | `1000` | `20` (`10 + 10`) |
+| `100` | 90% | `900` | `1000` | `1800` (`900 + 900`) |
 
-The table shows rows returned and rows scanned for this fixture. Estimating latency requires repeated measurements on representative data.
+Use repeated measurements on representative data when comparing latency.
 
 For writes, per-operation `mutation_counts` depend on the schema and row facts. The application determines which writes share a commit. Supply a complete transaction to `spanner-analyzer --mode mutation_count --mutation-transaction-file` to analyze that batch. Register a `SELECT` that runs before buffering a Mutation as its own `plan-report` query to inspect its scans. [Runnable mutation-count workflow](#runnable-mutation-count-workflow) · [Mutation-count analysis](../../knowledge/concepts/mutation-count-analysis.md).
 
@@ -594,7 +614,15 @@ each variant requests a structural `PLAN` with the same query parameters (`UPDAT
 
 Every comparison variant, including `optimizer`, is rendered from the parsed SQL AST with only the selected occurrence's `FORCE_INDEX` hint varied and its own per-variant SQL hash. Predicates on an implicit primary-key suffix have no declared index `key_position`.
 
-In JSON and YAML reports, `physical_source_index_scan` identifies the same-table secondary index supplying every primary-key lookup operand when those bindings can be traced. A scan can also carry a logical `relationship_hint`, including `self_join_input`. See [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates) for the attribution rules. For latency and rows read, use `PROFILE` on representative data and `profile-compare` for captured reads.
+In JSON and YAML reports, `physical_source_index_scan` identifies the unique
+same-table secondary index supplying at least one primary-key lookup operand
+when every primary-key operand is accounted for (either traced from that index
+scan or matched on a remaining parameter or literal for which the index scan
+proves the same equality). An upward walk to locate the Apply owning a `Map`
+branch permits `Local Sort Limit` and `Local Hash`/`Stream Aggregate` wrappers
+without forwarding output slots for provenance. A scan can also carry a logical
+`relationship_hint`, including `self_join_input`. See the attribution rules in [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates). For latency and rows read, use `PROFILE` on
+representative data and `profile-compare` for captured reads.
 
 ## Compare seekable key sizes
 
@@ -888,7 +916,18 @@ Usage of spanner-query-gen profile-compare:
         candidate PROFILE capture JSON
 ```
 
-Run `spanner-query-gen profile-compare --baseline base.json --candidate index.json` to compare two completed Spanner GoogleSQL reads offline. Give both runs the same caller-assigned `case_id`. Record each run's actual SQL, including any index hint, its typed named bindings, and its complete REST [ResultSet](https://cloud.google.com/spanner/docs/reference/rest/v1/ResultSet). Supply all rows after consuming the result stream. For example, wrap an exported ResultSet for a query with one INT64 binding:
+Run `spanner-query-gen profile-compare --baseline base.json --candidate index.json`
+to compare two completed Spanner GoogleSQL executions offline. Give both runs
+the same caller-assigned `case_id`. Record each run's `sql`, its typed named
+bindings, and its complete REST
+[ResultSet](https://cloud.google.com/spanner/docs/reference/rest/v1/ResultSet).
+When an instrumented statement differs from the original SQL (for example with a
+`FORCE_INDEX` or optimizer hint), set `execution_sql` to the exact instrumented
+statement and keep `sql` as the original. Both texts must use the same bindings.
+When you provide `execution_sql`, the capture must include matching
+`queryStats.query_text`. Supply all rows after consuming
+the result stream. For example, wrap an exported ResultSet for a read with one
+`INT64` binding:
 
 ```sh
 jq --rawfile sql executed.sql '{
@@ -898,9 +937,29 @@ jq --rawfile sql executed.sql '{
 }' result-set.json > base.json
 ```
 
-Use the exact SQL text when the capture includes `queryStats.query_text`. Supply `bindings: {}` for a parameter-free query. The command checks wire types, positional result columns and row multiplicity. Reordering rows changes `ordered_equal` and still permits a multiset comparison. Different `case_id` values, bindings, row types, or row multisets fail eligibility, exit with an error, and emit no metrics. Different wire spellings of otherwise equivalent values can fail this strict check.
+Use the exact executed SQL text (in `execution_sql` if set, otherwise `sql`)
+when the capture includes `queryStats.query_text`. Supply `bindings: {}` for a
+parameter-free statement. For reads, the command matches positional top-level
+column types and row multisets even when top-level columns are renamed, and
+reports `column_names_equal`; reordering rows changes `ordered_equal` while
+still permitting a multiset comparison. For two non-returning DML statements with the same verb,
+`affected_row_count_only` reports equality of exact affected-row counts.
+For these comparisons, capture each write from equivalent initial data in
+separate transactions that roll back or in isolated fixtures. The count
+comparison covers the number of rows affected. Lower bounds, missing affected-row counts,
+mixed reads and writes, `THEN RETURN` DML statements, different `case_id`
+values, different bindings, or mismatched read types/multisets are rejected with
+an error and emit no metrics. Different wire spellings of otherwise equivalent
+values can fail this strict check.
 
-JSON output shows each SQL digest, query-level rows scanned, CPU and elapsed time, and each scan's own rows and seek count. Missing statistics appear as `null`. The report omits binding and row values. Each run retains its own scan indices. An optional lowercase `fixture_sha256` on both captures compares caller-supplied fixture identities. A missing digest on either capture yields `unattested`. Different digests yield `different` and the report still includes metrics. Matching rows alone do not establish an identical database snapshot or explain a timing difference.
+JSON output records `sql_sha256` (and `execution_sql_sha256` when `execution_sql`
+is supplied), query-level rows scanned, CPU and elapsed time, and each scan's
+own rows and `seek_count`. An omitted measurement such as `seek_count` appears as `null`. The report omits binding and row values, and each
+run retains its own scan indices. An optional lowercase `fixture_sha256` on both
+captures compares caller-supplied fixture identities (`unattested` if missing on
+either capture, `different` if they differ while still emitting metrics).
+Matching rows alone do not establish an identical database snapshot or explain
+a timing difference.
 
 ## Closed SQL choices
 

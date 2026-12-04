@@ -3700,6 +3700,18 @@
                 }
               }
             },
+            "oneOf": [
+              {
+                "required": [
+                  "sql_sha256"
+                ]
+              },
+              {
+                "required": [
+                  "template_sha256"
+                ]
+              }
+            ],
             "properties": {
               "fidelity": {
                 "description": "Caller-declared fidelity.",
@@ -3744,15 +3756,20 @@
                 "type": "string"
               },
               "target_id": {
-                "description": "Expanded report target.",
+                "description": "Expanded target or registered template.",
                 "minLength": 1,
                 "pattern": "^(query|write)/[A-Za-z_][A-Za-z0-9_]*(/variant/[A-Za-z0-9_-]+)?(#inner)?$",
+                "type": "string"
+              },
+              "template_sha256": {
+                "description": "Digest of the configured SQL template before variant expansion.",
+                "minLength": 1,
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string"
               }
             },
             "required": [
               "target_id",
-              "sql_sha256",
               "fidelity",
               "source"
             ],

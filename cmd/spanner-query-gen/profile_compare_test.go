@@ -36,7 +36,9 @@ func TestProfileCompareOffline(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.OrderedEqual || !result.ResultMultisetEqual || result.ResultRows != 3 || result.DistinctRows != 2 || result.Baseline.SQLSHA256 == result.Candidate.SQLSHA256 || result.FixtureComparison != "unattested" {
+	if result.StatementKind != "query" || result.Equivalence != "result_rows" || result.OrderedEqual == nil || *result.OrderedEqual ||
+		result.ResultMultisetEqual == nil || !*result.ResultMultisetEqual || result.ColumnNamesEqual == nil || !*result.ColumnNamesEqual ||
+		result.AffectedRows != nil || len(result.Warnings) != 0 || result.ResultRows != 3 || result.DistinctRows != 2 || result.Baseline.SQLSHA256 == result.Candidate.SQLSHA256 || result.FixtureComparison != "unattested" {
 		t.Fatalf("wrong comparison: %s", out.Bytes())
 	}
 	if result.Baseline.Scans[0].SeekCount != nil || result.Candidate.Scans[0].SeekCount.GetStringValue() != "0" || result.Candidate.Scans[0].ScannedRows != nil || result.Candidate.ElapsedTime != nil {
@@ -61,7 +63,7 @@ func TestProfileCompareOffline(t *testing.T) {
 		{"unbound", `"bindings":{"id":{"type":{"code":"INT64"},"value":"17"}}`, `"bindings":{}`, "parameters and supplied bindings"},
 		{"enum spelling", `"type":{"code":"INT64"},"value":"17"`, `"type":{"code":"ENUM","protoTypeFqn":"app.Status"},"value":"Ready"`, "invalid typed binding"},
 		{"column type", `"code":"STRING"`, `"code":"JSON"`, "different result row types"},
-		{"column name", `"name":"V"`, `"name":"Other"`, "different result row types"},
+		{"column count", `"fields":[{"name":"V","type":{"code":"STRING"}}]`, `"fields":[{"name":"V","type":{"code":"STRING"}},{"name":"W","type":{"code":"STRING"}}]`, "row does not match"},
 		{"row arity", `["private-a"]`, `[]`, "row does not match"},
 		{"duplicates", `["private-a"]`, `["private-b"]`, "different result row multisets"},
 		{"truncated", `"rows_returned":"3"`, `"rows_returned":"4"`, "rows_returned"},
