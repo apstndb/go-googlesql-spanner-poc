@@ -10,10 +10,16 @@ import (
 )
 
 func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []planReportAccessPath) {
-	if len(paths) < 2 {
+	if len(paths) == 0 {
 		return
 	}
-	direct, repeated := scanRelationshipOccurrences(sql)
+	visible := map[string]bool{}
+	for _, path := range paths {
+		if path.BaseTable != "" {
+			visible[strings.ToLower(path.BaseTable)] = true
+		}
+	}
+	counts, repeated := scanRelationshipOccurrences(sql, visible)
 	lineage := newScanLineage(plan, paths)
 	for i := range paths {
 		path := &paths[i]
@@ -21,6 +27,10 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 			continue
 		}
 		base := strings.ToLower(path.BaseTable)
+		count := counts[base]
+		if count > 0 {
+			path.LogicalTableReferenceCount = &count
+		}
 		if repeated[base] {
 			path.RelationshipHint = "self_join_input"
 		}
@@ -32,16 +42,25 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 			continue
 		}
 		path.PhysicalSourceIndexScan = &source
-		if direct[base] == 1 && !repeated[base] {
+		if count == 1 {
 			path.RelationshipHint = "index_back_join_candidate"
 			path.SourceIndexScan = &source
 		}
 	}
 }
 
-// Identify repeated table leaves in the same SELECT block. If the same name
-// also occurs in another block, the SQL alone cannot assign the scans to blocks.
-func scanRelationshipOccurrences(sql string) (direct map[string]int, repeated map[string]bool) {
+// scanRelationshipOccurrences counts logical table references in a query.
+// counts holds statement-wide references when the SQL exposes its table
+// occurrences. One reference lets us attribute a proven physical lookup to
+// that reference. With several, the same PLAN shape can feed a lookup from
+// another reference's index scan. repeated identifies tables whose references
+// all sit in one SELECT block's FROM clause.
+//
+// A visible table has a base-table scan in the PLAN. Views, TVFs, GRAPH_TABLE
+// and other sources that can hide references suppress counts and logical hints.
+// WITH and pipe syntax can also hide references through reuse, so report no
+// statement-wide count for those forms.
+func scanRelationshipOccurrences(sql string, visible map[string]bool) (counts map[string]int, repeated map[string]bool) {
 	statements, err := memefish.ParseStatements("", sql)
 	if err != nil || len(statements) != 1 {
 		return nil, nil
@@ -51,21 +70,31 @@ func scanRelationshipOccurrences(sql string) (direct map[string]int, repeated ma
 		return nil, nil
 	}
 
-	counts := map[string]int{}
+	counts = map[string]int{}
 	shadowed := map[string]bool{}
 	selects := map[*ast.Select]map[string]int{}
+	opaque, nested := false, false
+	reference := func(name string) { counts[strings.ToLower(name)]++ }
 	ast.Inspect(stmt, func(node ast.Node) bool {
 		switch n := node.(type) {
 		case *ast.With:
+			nested = true
 			for _, cte := range n.CTEs {
 				shadowed[strings.ToLower(cte.Name.Name)] = true
 			}
+		case *ast.Query:
+			if len(n.PipeOperators) != 0 {
+				nested = true
+			}
+		case *ast.TVFCallExpr, *ast.GraphTableExpr:
+			opaque = true
 		case *ast.TableName:
-			counts[strings.ToLower(n.Table.Name)]++
+			reference(n.Table.Name)
 		case *ast.PathTableExpr:
 			if len(n.Path.Idents) == 2 {
-				name := n.Path.Idents[0].Name + "." + n.Path.Idents[1].Name
-				counts[strings.ToLower(name)]++
+				reference(n.Path.Idents[0].Name + "." + n.Path.Idents[1].Name)
+			} else {
+				opaque = true
 			}
 		case *ast.Select:
 			if n.From == nil {
@@ -83,6 +112,14 @@ func scanRelationshipOccurrences(sql string) (direct map[string]int, repeated ma
 		}
 		return true
 	})
+	for name := range counts {
+		if !visible[name] && !shadowed[name] {
+			opaque = true
+		}
+	}
+	if opaque {
+		return nil, nil
+	}
 	repeated = map[string]bool{}
 	for _, block := range selects {
 		for name, count := range block {
@@ -91,28 +128,10 @@ func scanRelationshipOccurrences(sql string) (direct map[string]int, repeated ma
 			}
 		}
 	}
-	query := stmt.Query
-	for {
-		switch q := query.(type) {
-		case *ast.Query:
-			if q.With != nil || len(q.PipeOperators) != 0 {
-				return nil, repeated
-			}
-			query = q.Query
-		case *ast.SubQuery:
-			query = q.Query
-		case *ast.Select:
-			direct = selects[q]
-			for name, count := range direct {
-				if count != counts[name] || shadowed[name] {
-					delete(direct, name)
-				}
-			}
-			return direct, repeated
-		default:
-			return nil, repeated
-		}
+	if nested {
+		return nil, repeated
 	}
+	return counts, repeated
 }
 
 type scanLineage struct {

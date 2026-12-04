@@ -16,12 +16,13 @@ import (
 // planReportAccessPath adds schema-derived display facts to the shared
 // access path used by structural contracts.
 type planReportAccessPath struct {
-	plancontract.AccessPath `yaml:",inline"`
-	RelationshipHint        string   `json:"relationship_hint,omitempty" yaml:"relationship_hint,omitempty"`
-	SourceIndexScan         *int32   `json:"source_index_scan,omitempty" yaml:"source_index_scan,omitempty"`
-	PhysicalSourceIndexScan *int32   `json:"physical_source_index_scan,omitempty" yaml:"physical_source_index_scan,omitempty"`
-	EffectiveKeyColumns     []string `json:"effective_key_columns" yaml:"effective_key_columns"`
-	EffectiveKeyCount       *int64   `json:"effective_key_count" yaml:"effective_key_count"`
+	plancontract.AccessPath    `yaml:",inline"`
+	LogicalTableReferenceCount *int     `json:"logical_table_reference_count,omitempty" yaml:"logical_table_reference_count,omitempty"`
+	RelationshipHint           string   `json:"relationship_hint,omitempty" yaml:"relationship_hint,omitempty"`
+	SourceIndexScan            *int32   `json:"source_index_scan,omitempty" yaml:"source_index_scan,omitempty"`
+	PhysicalSourceIndexScan    *int32   `json:"physical_source_index_scan,omitempty" yaml:"physical_source_index_scan,omitempty"`
+	EffectiveKeyColumns        []string `json:"effective_key_columns" yaml:"effective_key_columns"`
+	EffectiveKeyCount          *int64   `json:"effective_key_count" yaml:"effective_key_count"`
 	// The report projection decorates these four fields. The embedded
 	// AccessPath retains the original conditions for contract evaluation.
 	SeekConditions      []planReportScanCondition `json:"seek_conditions" yaml:"seek_conditions"`

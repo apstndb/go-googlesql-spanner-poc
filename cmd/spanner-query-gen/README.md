@@ -621,7 +621,13 @@ scan or matched on a remaining parameter or literal for which the index scan
 proves the same equality). An upward walk to locate the Apply owning a `Map`
 branch permits `Local Sort Limit` and `Local Hash`/`Stream Aggregate` wrappers
 without forwarding output slots for provenance. A scan can also carry a logical
-`relationship_hint`, including `self_join_input`. See the attribution rules in [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates). For latency and rows read, use `PROFILE` on
+`relationship_hint`, including `self_join_input`. Use
+`logical_table_reference_count` to see how often the table occurs in the
+statement when the references are visible. A scalar subquery or two `UNION`
+branches can each produce a count of two. Read the physical source on its
+own when the logical relationship is ambiguous.
+See the attribution rules in [scan relationships](PLAN_CONTRACTS.md#logical-access-paths-and-predicates).
+For latency and rows read, use `PROFILE` on
 representative data and `profile-compare` for captured reads.
 
 ## Compare seekable key sizes

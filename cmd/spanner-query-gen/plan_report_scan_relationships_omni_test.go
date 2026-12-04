@@ -50,9 +50,9 @@ func TestIntegrationPlanReportScanRelationshipsOnOmni(t *testing.T) {
 	}{
 		{"Direct", filtered, false, 1, "index_back_join_candidate"},
 		{"Join", "SELECT r.Payload FROM Records@{FORCE_INDEX=RecordsByTag} r JOIN Owners o ON r.Id=o.Id AND r.Tenant=o.Tenant WHERE r.Tag=@tag", false, 1, "index_back_join_candidate"},
-		{"Derived", "SELECT d.Payload FROM (" + filtered + ") d", false, 1, ""},
+		{"Derived", "SELECT d.Payload FROM (" + filtered + ") d", false, 1, "index_back_join_candidate"},
 		{"CTE", "WITH d AS (" + filtered + ") SELECT d.Payload FROM d", false, 1, ""},
-		{"Scalar", "SELECT (" + filtered + " LIMIT 1) AS Payload", false, 1, ""},
+		{"Scalar", "SELECT (" + filtered + " LIMIT 1) AS Payload", false, 1, "index_back_join_candidate"},
 		{"Union", filtered + " UNION ALL SELECT r.Payload FROM Records@{FORCE_INDEX=_BASE_TABLE} r WHERE r.Id=2", false, 1, ""},
 		{"Update", "UPDATE Records@{FORCE_INDEX=RecordsByTag} SET Payload=CONCAT(Payload, ' updated') WHERE Tag=@tag", true, 1, ""},
 		{"Delete", "DELETE FROM Records@{FORCE_INDEX=RecordsByTag} WHERE Tag=@tag AND Payload='before'", true, 1, ""},

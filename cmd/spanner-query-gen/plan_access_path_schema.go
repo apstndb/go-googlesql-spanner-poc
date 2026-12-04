@@ -61,6 +61,9 @@ func planAccessPathJSONSchema() map[string]interface{} {
 		"key_position":    map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0},
 	}))
 	properties["leading_equality_prefix"] = map[string]interface{}{"type": []interface{}{"integer", "null"}, "minimum": 0}
+	properties["logical_table_reference_count"] = map[string]interface{}{
+		"type": "integer", "minimum": 1, "description": "Number of visible SQL references to the base table across the statement.",
+	}
 	properties["relationship_hint"] = enumSchema([]interface{}{"self_join_input", "index_back_join_candidate"}, "Inferred relationship from PLAN and SQL.")
 	properties["source_index_scan"] = nonNegativeIntegerSchema("Candidate source index scan node.")
 	properties["physical_source_index_scan"] = nonNegativeIntegerSchema("Same-table secondary-index scan supplying all primary-key equality operands.")
