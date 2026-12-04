@@ -5,9 +5,11 @@ description: Experimental workflow for using spanalyzer (spanner-analyzer and sp
 
 # Use spanalyzer (experimental)
 
-Open this skill by path or copy `skills/spanalyzer` into your agent's local skills directory. Run the examples from the root of an `apstndb/spanalyzer` checkout so both CLIs use the same revision as the mutable `v1alpha` query-generator config. Use `spanner-analyzer` for offline SQL analysis and mutation estimates. Use `spanner-query-gen` for Go code generation, Omni query plans and offline PROFILE comparisons. Record `git rev-parse HEAD` with saved reports.
-
-For files in another project, pass absolute paths to `--ddl`, `--sql-file` or `--config`. Paths declared in the query-generator config are relative to its directory.
+When working in another project, locate an existing `apstndb/spanalyzer`
+checkout and pass absolute paths for `--ddl`, `--sql-file`, or `--config`.
+Paths inside a config resolve relative to that config. Run the examples
+from the spanalyzer checkout root, or use binaries built from that same
+revision. Record `git rev-parse HEAD` with saved reports.
 
 ## Start with SQL or a schema
 
@@ -23,9 +25,9 @@ Supply `--ddl` for application tables and `--proto-descriptors-file` for referen
 
 | Question | What to run |
 | --- | --- |
-| Is the config valid, and what would be generated? | Use `spanner-query-gen vet --config <file>` for diagnostics and `explain-plan --config <file> --output json` for the offline generation plan. |
+| Is the config valid, and what would be generated? | Use `spanner-query-gen vet --config <file>` for diagnostics and `explain-plan --config <file> --output json` for the offline generation plan. For PLAN inspection, use `vet --plan-only` to keep generated-reader decoding diagnostics visible as warnings. |
 | Is a generated file up to date? | Run `check` with the same config and file path used by `generate`. The path comes from `--out` or the config's `go.out`. With neither set, `generate` writes to stdout and `check` requires a file. Add `--keep-going` to collect independent target failures. |
-| Which access path did Omni choose? | Use `spanner-query-gen plan-report` to call Omni `AnalyzeQuery` for a structural PLAN. Inspect `target_summary` and each `queries[].status` before interpreting scan, seek and residual conditions. A report can contain both successful and failed targets. |
+| Which access path did Omni choose? | Use `spanner-query-gen plan-report` to call Omni `AnalyzeQuery` for a structural PLAN. Inspect `target_summary` and each `queries[].status`. Read `seek_key_predicates` and `leading_equality_prefix` alongside `seekable_key_size`, and check residual conditions and `physical_source_index_scan` for index lookups. |
 | Did the index change the amount of data read? | Run `spanner-query-gen profile-compare --baseline <base.json> --candidate <index.json>` offline. Capture a pair for each binding value. Within a pair, use the same `case_id` and typed bindings. The comparison rejects mismatched case IDs, bindings, result types or row multisets. Inspect `ordered_equal` when order matters. |
 
 This command previews the generated Go code on stdout and preserves the sample config's `querydemo.sql.go`.

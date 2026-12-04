@@ -23,9 +23,12 @@ import (
 
 // Metadata absent from a Spanner ResultSet is supplied by the capture producer.
 type profileCapture struct {
-	Version       string `json:"version"`
-	CaseID        string `json:"case_id"`
-	SQL           string `json:"sql"`
+	Version string `json:"version"`
+	CaseID  string `json:"case_id"`
+	SQL     string `json:"sql"`
+	// ExecutionSQL is the exact statement text sent to Spanner when it
+	// differs from the SQL that identifies the case.
+	ExecutionSQL  string `json:"execution_sql,omitempty"`
 	Mode          string `json:"mode"`
 	Complete      bool   `json:"complete"`
 	FixtureSHA256 string `json:"fixture_sha256,omitempty"`
@@ -44,26 +47,45 @@ type profileScanMetrics struct {
 	SeekCount   *structpb.Value `json:"seek_count"`
 }
 type profileMetrics struct {
-	SQLSHA256   string               `json:"sql_sha256"`
-	RowsScanned *structpb.Value      `json:"rows_scanned"`
-	CPUTime     *structpb.Value      `json:"cpu_time"`
-	ElapsedTime *structpb.Value      `json:"elapsed_time"`
-	Scans       []profileScanMetrics `json:"scans"`
+	SQLSHA256          string               `json:"sql_sha256"`
+	ExecutionSQLSHA256 string               `json:"execution_sql_sha256,omitempty"`
+	RowsScanned        *structpb.Value      `json:"rows_scanned"`
+	CPUTime            *structpb.Value      `json:"cpu_time"`
+	ElapsedTime        *structpb.Value      `json:"elapsed_time"`
+	Scans              []profileScanMetrics `json:"scans"`
 }
 type profileComparison struct {
-	CaseID              string         `json:"case_id"`
-	ResultRows          int            `json:"result_rows"`
-	DistinctRows        int            `json:"distinct_rows"`
-	ResultMultisetEqual bool           `json:"result_multiset_equal"`
-	OrderedEqual        bool           `json:"ordered_equal"`
+	CaseID string `json:"case_id"`
+	// StatementKind is "query" or "dml". Equivalence names what matched:
+	// "result_rows" for queries, "affected_row_count_only" for DML.
+	StatementKind string `json:"statement_kind"`
+	Equivalence   string `json:"equivalence"`
+	ResultRows    int    `json:"result_rows"`
+	DistinctRows  int    `json:"distinct_rows"`
+	// The row and column comparisons are omitted for DML, which returns no rows.
+	ResultMultisetEqual *bool          `json:"result_multiset_equal,omitempty"`
+	OrderedEqual        *bool          `json:"ordered_equal,omitempty"`
+	ColumnNamesEqual    *bool          `json:"column_names_equal,omitempty"`
+	AffectedRows        *int64         `json:"affected_rows,omitempty"`
+	DMLStatement        string         `json:"dml_statement,omitempty"`
 	FixtureComparison   string         `json:"fixture_comparison"`
+	Warnings            []string       `json:"warnings,omitempty"`
 	Baseline            profileMetrics `json:"baseline"`
 	Candidate           profileMetrics `json:"candidate"`
 }
+
+const profileDMLWarning = "DML profiles match only on the exact affected-row count under the same bindings; " +
+	"which rows changed, the written values and the statements' effects are not compared. " +
+	"Each PROFILE executed the DML; the capture producer must isolate or roll back its writes."
+
 type loadedProfile struct {
 	capture profileCapture
 	result  spannerpb.ResultSet
 	binds   map[string]profileBind
+	// dml is the verb (INSERT, UPDATE or DELETE) of a non-returning DML
+	// capture with an exact row count; it is empty for a query.
+	dml      string
+	affected int64
 }
 type profileBind struct {
 	typ  *spannerpb.Type
@@ -187,11 +209,45 @@ func loadProfile(path string) (*loadedProfile, error) {
 	if c.FixtureSHA256 != "" && !isProfileDigest(c.FixtureSHA256) {
 		return nil, errors.New("invalid fixture_sha256")
 	}
+	executed := c.SQL
+	if c.ExecutionSQL != "" {
+		if strings.TrimSpace(c.ExecutionSQL) == "" {
+			return nil, errors.New("empty execution_sql")
+		}
+		executed = c.ExecutionSQL
+	}
 	if err := protojson.Unmarshal(c.ResultSet, &p.result); err != nil {
 		return nil, errors.New("invalid Spanner ResultSet JSON")
 	}
+	verb, err := profileDMLVerb(executed)
+	if err != nil {
+		return nil, err
+	}
+	switch count := p.result.GetStats().GetRowCount().(type) {
+	case *spannerpb.ResultSetStats_RowCountExact:
+		if verb == "" {
+			return nil, errors.New("exact row count on a query capture")
+		}
+		if count.RowCountExact < 0 {
+			return nil, errors.New("negative affected row count")
+		}
+		p.dml, p.affected = verb, count.RowCountExact
+	case *spannerpb.ResultSetStats_RowCountLowerBound:
+		return nil, errors.New("lower-bound row count cannot establish equal DML effects")
+	default:
+		if verb != "" {
+			return nil, errors.New("DML capture is missing its exact affected row count")
+		}
+	}
 	rowType := p.result.GetMetadata().GetRowType()
-	if rowType == nil || len(rowType.Fields) == 0 {
+	if p.dml != "" {
+		// Omni reports rows_returned 0 for THEN RETURN rows, so returned
+		// rows have no consistent receipt yet.
+		if len(rowType.GetFields()) != 0 || len(p.result.Rows) != 0 {
+			return nil, errors.New("returning DML (THEN RETURN) is not supported")
+		}
+		rowType = &spannerpb.StructType{}
+	} else if rowType == nil || len(rowType.Fields) == 0 {
 		return nil, errors.New("missing result row type")
 	}
 	for _, f := range rowType.Fields {
@@ -220,8 +276,14 @@ func loadProfile(path string) (*loadedProfile, error) {
 	if !hasStats {
 		return nil, errors.New("missing PROFILE execution statistics")
 	}
-	if text := queryStats["query_text"]; text != nil && text.GetStringValue() != c.SQL {
+	text, hasText := queryStats["query_text"]
+	if hasText && text.GetStringValue() != executed {
 		return nil, errors.New("captured query_text disagrees with envelope SQL")
+	}
+	// Only the captured query_text attests what Spanner executed. Without it,
+	// a separate execution_sql would be an unverified claim.
+	if c.ExecutionSQL != "" && !hasText {
+		return nil, errors.New("execution_sql requires the captured query_text")
 	}
 	if count := queryStats["rows_returned"]; count != nil {
 		raw := count.GetStringValue()
@@ -255,10 +317,77 @@ func loadProfile(path string) (*loadedProfile, error) {
 		}
 		p.binds[key] = profileBind{typ, string(wire)}
 	}
-	if err := checkProfileSQLBindings(c.SQL, p.binds); err != nil {
+	if err := checkProfileSQLBindings(executed, p.binds); err != nil {
 		return nil, err
 	}
+	// The bindings must also be the ones the identifying SQL describes, and
+	// both texts must name the same operation (a query or the same DML verb).
+	if c.ExecutionSQL != "" {
+		if err := checkProfileSQLBindings(c.SQL, p.binds); err != nil {
+			return nil, fmt.Errorf("sql and execution_sql: %w", err)
+		}
+		identity, err := profileDMLVerb(c.SQL)
+		if err != nil {
+			return nil, err
+		}
+		if identity != verb {
+			return nil, fmt.Errorf("sql and execution_sql are different statements (%s, %s)", profileStatementLabel(identity), profileStatementLabel(verb))
+		}
+	}
 	return p, nil
+}
+
+// profileDMLVerb returns INSERT, UPDATE or DELETE when that is the first
+// keyword after an optional statement hint, and "" otherwise. It cross-checks
+// the ResultSet's row count without parsing the whole statement.
+func profileDMLVerb(sql string) (string, error) {
+	lex := memefish.Lexer{File: &token.File{Buffer: sql}}
+	next := func() error {
+		if err := lex.NextToken(); err != nil {
+			return errors.New("cannot tokenize capture SQL")
+		}
+		return nil
+	}
+	if err := next(); err != nil {
+		return "", err
+	}
+	if lex.Token.Kind == "@" {
+		if err := next(); err != nil {
+			return "", err
+		}
+		if lex.Token.Kind != "{" {
+			return "", nil
+		}
+		for depth := 1; depth > 0; {
+			if err := next(); err != nil {
+				return "", err
+			}
+			switch lex.Token.Kind {
+			case "{":
+				depth++
+			case "}":
+				depth--
+			case token.TokenEOF:
+				return "", errors.New("unterminated statement hint in capture SQL")
+			}
+		}
+		if err := next(); err != nil {
+			return "", err
+		}
+	}
+	for _, keyword := range []string{"INSERT", "UPDATE", "DELETE"} {
+		if lex.Token.IsKeywordLike(keyword) {
+			return keyword, nil
+		}
+	}
+	return "", nil
+}
+
+func profileStatementLabel(verb string) string {
+	if verb == "" {
+		return "query"
+	}
+	return verb
 }
 
 func isProfileDigest(s string) bool {
@@ -390,8 +519,41 @@ func compareProfiles(a, b *loadedProfile) (profileComparison, error) {
 	if !maps.EqualFunc(a.binds, b.binds, func(x, y profileBind) bool { return proto.Equal(x.typ, y.typ) && x.wire == y.wire }) {
 		return report, errors.New("different typed bindings")
 	}
-	if !proto.Equal(a.result.Metadata.RowType, b.result.Metadata.RowType) {
+	if (a.dml == "") != (b.dml == "") {
+		return report, errors.New("mixed read and write profiles")
+	}
+	if a.dml != b.dml {
+		return report, fmt.Errorf("different DML statements (baseline %s, candidate %s)", a.dml, b.dml)
+	}
+	fixture := "unattested"
+	if a.capture.FixtureSHA256 != "" && b.capture.FixtureSHA256 != "" {
+		fixture = "different"
+		if a.capture.FixtureSHA256 == b.capture.FixtureSHA256 {
+			fixture = "same_digest"
+		}
+	}
+	if a.dml != "" {
+		if a.affected != b.affected {
+			return report, fmt.Errorf("different affected row counts (baseline %d, candidate %d)", a.affected, b.affected)
+		}
+		affected := a.affected
+		return profileComparison{
+			CaseID: a.capture.CaseID, StatementKind: "dml", Equivalence: "affected_row_count_only",
+			AffectedRows: &affected, DMLStatement: a.dml, FixtureComparison: fixture, Warnings: []string{profileDMLWarning},
+			Baseline: a.metrics(), Candidate: b.metrics(),
+		}, nil
+	}
+	// Column names may differ (for example aliases); types and order may not.
+	leftFields, rightFields := a.result.Metadata.RowType.Fields, b.result.Metadata.RowType.Fields
+	if len(leftFields) != len(rightFields) {
 		return report, errors.New("different result row types")
+	}
+	namesEqual := true
+	for i := range leftFields {
+		if !proto.Equal(leftFields[i].GetType(), rightFields[i].GetType()) {
+			return report, errors.New("different result row types")
+		}
+		namesEqual = namesEqual && leftFields[i].GetName() == rightFields[i].GetName()
 	}
 	left, err := profileRowKeys(a.result.Rows)
 	if err != nil {
@@ -408,23 +570,21 @@ func compareProfiles(a, b *loadedProfile) (profileComparison, error) {
 		return report, fmt.Errorf("different result row multisets (baseline %d rows, candidate %d rows; duplicate counts included)", len(left), len(right))
 	}
 	distinct := len(slices.Compact(left))
-	fixture := "unattested"
-	if a.capture.FixtureSHA256 != "" && b.capture.FixtureSHA256 != "" {
-		fixture = "different"
-		if a.capture.FixtureSHA256 == b.capture.FixtureSHA256 {
-			fixture = "same_digest"
-		}
-	}
+	multiset := true
 	return profileComparison{
-		CaseID: a.capture.CaseID, ResultRows: len(a.result.Rows), DistinctRows: distinct,
-		ResultMultisetEqual: true, OrderedEqual: ordered, FixtureComparison: fixture,
-		Baseline: a.metrics(), Candidate: b.metrics(),
+		CaseID: a.capture.CaseID, StatementKind: "query", Equivalence: "result_rows",
+		ResultRows: len(a.result.Rows), DistinctRows: distinct,
+		ResultMultisetEqual: &multiset, OrderedEqual: &ordered, ColumnNamesEqual: &namesEqual,
+		FixtureComparison: fixture, Baseline: a.metrics(), Candidate: b.metrics(),
 	}, nil
 }
 
 func (p *loadedProfile) metrics() profileMetrics {
 	stats := p.result.Stats.QueryStats.GetFields()
 	m := profileMetrics{SQLSHA256: planReportDigest(p.capture.SQL), RowsScanned: profileMetric(stats["rows_scanned"]), CPUTime: profileMetric(stats["cpu_time"]), ElapsedTime: profileMetric(stats["elapsed_time"]), Scans: []profileScanMetrics{}}
+	if p.capture.ExecutionSQL != "" {
+		m.ExecutionSQLSHA256 = planReportDigest(p.capture.ExecutionSQL)
+	}
 	for _, n := range p.result.Stats.QueryPlan.PlanNodes {
 		meta := n.GetMetadata().GetFields()
 		if n.GetKind() != spannerpb.PlanNode_RELATIONAL || meta["scan_target"].GetStringValue() == "" {

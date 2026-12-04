@@ -146,3 +146,61 @@ func TestExtractionFederatedInnerSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractionTemplateOrigin(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "schema.sql"), "CREATE TABLE Logs (Id INT64 NOT NULL, Note STRING(MAX)) PRIMARY KEY (Id)")
+	config, err := querygen.ParseQueryCodegenConfigYAML([]byte(`version: v1alpha
+go:
+  package: sample
+catalogs:
+- { name: app, kind: spanner, ddl: schema.sql }
+queries:
+- name: List
+  catalog: app
+  kind: sql
+  sql: |
+    SELECT Id FROM Logs WHERE TRUE /*?optional:note*/ AND Note = @note /*?end*/
+  params:
+  - { name: note, type: STRING, optional: omit_when_null }
+  result: { struct: Row }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := querygen.BuildQueryCodegenReportPlan(config, dir)
+	if len(plan.Queries) != 1 || len(plan.Queries[0].Variants) != 2 {
+		t.Fatalf("expected two SQL shapes: %+v", plan.Queries)
+	}
+	digest := planReportDigest(config.Queries[0].SQL)
+	for _, tt := range []struct {
+		name   string
+		origin string
+		ok     bool
+	}{
+		{"parent template", fmt.Sprintf(`"target_id":"query/List","template_sha256":"%s"`, digest), true},
+		{"wrong digest", fmt.Sprintf(`"target_id":"query/List","template_sha256":"%s"`, planReportDigest("changed")), false},
+		{"wrong parent", fmt.Sprintf(`"target_id":"query/Other","template_sha256":"%s"`, digest), false},
+		{"noncanonical variant", fmt.Sprintf(`"target_id":"query/List/variant/off","template_sha256":"%s"`, digest), false},
+		{"template passed as expanded SQL", fmt.Sprintf(`"target_id":"query/List","sql_sha256":"%s"`, digest), false},
+		{"two digest scopes", fmt.Sprintf(`"target_id":"query/List","sql_sha256":"%s","template_sha256":"%s"`, digest, digest), false},
+		{"empty SQL digest with template digest", fmt.Sprintf(`"target_id":"query/List","sql_sha256":"","template_sha256":"%s"`, digest), false},
+		{"null SQL digest with template digest", fmt.Sprintf(`"target_id":"query/List","sql_sha256":null,"template_sha256":"%s"`, digest), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := `{"version":"v1alpha1","origins":[{"source":"app/list.go","fidelity":"enumerated",` + tt.origin + `}]}`
+			writeTestFile(t, filepath.Join(dir, "manifest.json"), data)
+			evidence, err := readExtractionManifest(dir, "manifest.json", config, plan)
+			if (err == nil) != tt.ok {
+				t.Fatalf("readExtractionManifest: %v", err)
+			}
+			if tt.ok {
+				var b strings.Builder
+				evidence.markdown(&b)
+				if !strings.Contains(b.String(), `"query/List" (SQL template)`) || evidence.Origins[0].SQLSHA256 != "" {
+					t.Fatalf("expected template-scoped evidence, got %s", b.String())
+				}
+			}
+		})
+	}
+}

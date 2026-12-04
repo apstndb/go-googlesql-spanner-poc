@@ -13,7 +13,7 @@ import (
 	"github.com/apstndb/spanalyzer/internal/querygen"
 )
 
-// The extractor attests to locations and fidelity. Only target identity and the SQL digest
+// The extractor attests to locations and fidelity. Target identity and the submitted SQL or template digest
 // are checked locally. Gaps are independent of plan collection and contract outcomes.
 type extractionManifest struct {
 	Version    string      `json:"version"`
@@ -39,10 +39,11 @@ type sourceLines struct {
 
 type sqlOrigin struct {
 	sourceLocation
-	TargetID  string `json:"target_id"`
-	SQLSHA256 string `json:"sql_sha256"`
-	Fidelity  string `json:"fidelity"`
-	Reason    string `json:"reason,omitempty"`
+	TargetID       string `json:"target_id"`
+	SQLSHA256      string `json:"sql_sha256,omitempty"`
+	TemplateSHA256 string `json:"template_sha256,omitempty"`
+	Fidelity       string `json:"fidelity"`
+	Reason         string `json:"reason,omitempty"`
 }
 
 type sourceGap struct {
@@ -90,6 +91,11 @@ func checkExtractionKeys(dec *json.Decoder) error {
 			return err
 		}
 	}
+	// Check presence as well as decoded values. A JSON null or empty string
+	// otherwise looks like an omitted optional digest in sqlOrigin.
+	if seen["sql_sha256"] && seen["template_sha256"] {
+		return fmt.Errorf("extraction origin cannot have both sql_sha256 and template_sha256")
+	}
 	_, err = dec.Token()
 	return err
 }
@@ -125,17 +131,37 @@ func readExtractionManifest(baseDir, file string, config querygen.QueryCodegenCo
 			digests[target.TargetID] = target.SQLSHA256
 		}
 	}
-	seen := map[string]bool{}
+	templateDigests := map[string]string{}
+	for _, q := range plan.Queries {
+		configQuery := planReportConfigQuery(queries, q)
+		if len(q.Variants) > 0 && q.PlanningError == "" && strings.TrimSpace(configQuery.SQL) != "" &&
+			planReportFederatedQueryIsZero(configQuery.Federated) {
+			templateDigests[planReportTargetID(q.Name, q.ReportScope)] = planReportDigest(configQuery.SQL)
+		}
+	}
+	type originKey struct {
+		target   string
+		template bool
+	}
+	seen := map[originKey]bool{}
 	for _, o := range m.Origins {
 		if err := o.validate(); err != nil {
 			return nil, err
 		}
-		if seen[o.TargetID] {
+		isTemplate := o.TemplateSHA256 != ""
+		if isTemplate == (o.SQLSHA256 != "") {
+			return nil, fmt.Errorf("extraction target %q requires exactly one of sql_sha256 and template_sha256", o.TargetID)
+		}
+		key := originKey{target: o.TargetID, template: isTemplate}
+		if seen[key] {
 			return nil, fmt.Errorf("duplicate extraction target %q", o.TargetID)
 		}
-		seen[o.TargetID] = true
-		digest, ok := digests[o.TargetID]
-		if !ok || digest != o.SQLSHA256 {
+		seen[key] = true
+		if isTemplate {
+			if templateDigests[o.TargetID] != o.TemplateSHA256 {
+				return nil, fmt.Errorf("extraction target or template digest does not match: %q", o.TargetID)
+			}
+		} else if digests[o.TargetID] != o.SQLSHA256 {
 			return nil, fmt.Errorf("extraction target or SQL digest does not match: %q", o.TargetID)
 		}
 		if o.Reason != "" && strings.TrimSpace(o.Reason) == "" {
@@ -173,7 +199,11 @@ func (m extractionEvidence) markdown(b *strings.Builder) {
 	b.WriteString("## Caller-declared SQL extraction\n\n")
 	fmt.Fprintf(b, "Manifest SHA-256: `%s`\n\n", m.ManifestSHA256)
 	for _, o := range m.Origins {
-		fmt.Fprintf(b, "    %q: %s, %s", o.TargetID, o.Fidelity, o.sourceLocation)
+		scope := ""
+		if o.TemplateSHA256 != "" {
+			scope = " (SQL template)"
+		}
+		fmt.Fprintf(b, "    %q%s: %s, %s", o.TargetID, scope, o.Fidelity, o.sourceLocation)
 		if o.Reason != "" {
 			fmt.Fprintf(b, " (%q)", o.Reason)
 		}
@@ -188,9 +218,12 @@ func (m extractionEvidence) markdown(b *strings.Builder) {
 func extractionSchema() map[string]interface{} {
 	pos := map[string]interface{}{"type": "integer", "minimum": 1}
 	lines := objectSchema([]interface{}{"start", "end"}, map[string]interface{}{"start": pos, "end": pos})
-	origin := objectSchema([]interface{}{"target_id", "sql_sha256", "fidelity", "source"}, map[string]interface{}{
-		"target_id": targetIDSchema("Expanded report target."), "sql_sha256": patternStringSchema("^[0-9a-f]{64}$", "Digest of the report SQL."),
-		"fidelity": enumSchema([]interface{}{"verbatim", "enumerated", "substituted"}, "Caller-declared fidelity."), "source": stringSchema("Logical source path."), "lines": lines, "reason": stringSchema("Extraction note.")})
+	origin := objectSchema([]interface{}{"target_id", "fidelity", "source"}, map[string]interface{}{
+		"target_id":       targetIDSchema("Expanded target or registered template."),
+		"template_sha256": patternStringSchema("^[0-9a-f]{64}$", "Digest of the configured SQL template before variant expansion."),
+		"sql_sha256":      patternStringSchema("^[0-9a-f]{64}$", "Digest of the report SQL."),
+		"fidelity":        enumSchema([]interface{}{"verbatim", "enumerated", "substituted"}, "Caller-declared fidelity."), "source": stringSchema("Logical source path."), "lines": lines, "reason": stringSchema("Extraction note.")})
+	origin["oneOf"] = []map[string]any{{"required": []string{"sql_sha256"}}, {"required": []string{"template_sha256"}}}
 	origin["if"] = map[string]any{"properties": map[string]any{"fidelity": map[string]any{"const": "substituted"}}}
 	origin["then"] = map[string]any{"required": []string{"reason"}}
 	gap := objectSchema([]interface{}{"source", "reason"}, map[string]interface{}{"source": stringSchema("Logical source path."), "lines": lines, "reason": stringSchema("Reason for missing coverage.")})

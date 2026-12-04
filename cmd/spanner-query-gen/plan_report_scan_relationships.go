@@ -169,7 +169,13 @@ func (l *scanLineage) primaryKeySource(path *planReportAccessPath) (int32, bool)
 	// The supported routes follow one input chain. Keep the scan identity as
 	// part of the proof if future routes can choose between producers.
 	var source int32
+	traced := false
 	seenKeys := map[int64]bool{}
+	type invariantKey struct {
+		column, operator string
+		value            *spannerpb.PlanNode
+	}
+	var invariants []invariantKey
 	for _, predicate := range path.SeekKeyPredicates {
 		if predicate.Kind != plancontract.SeekKeyPredicateEquality || predicate.KeyPosition == nil {
 			continue
@@ -179,16 +185,114 @@ func (l *scanLineage) primaryKeySource(path *planReportAccessPath) (int32, bool)
 			return 0, false
 		}
 		column := path.KeyColumns[pos]
+		seenKeys[pos] = true
+		// A key bound to a parameter or literal does not come from the apply
+		// input. It is accepted below only if the source index scan binds the
+		// same key column to the same value.
+		if value := l.seekInvariant(target, l.nodes[predicate.Index], column); value != nil {
+			invariants = append(invariants, invariantKey{column, predicate.Operator, value})
+			continue
+		}
 		operand := l.seekOperand(target, l.nodes[predicate.Index], column)
 		got, key := l.traceOutput(input, operand)
 		if got == nil || got.ScanTargetKind != "secondary_index" || !strings.EqualFold(got.BaseTable, path.BaseTable) ||
-			!strings.EqualFold(key, column) || (len(seenKeys) != 0 && source != got.ScanIndex) {
+			!strings.EqualFold(key, column) || (traced && source != got.ScanIndex) {
 			return 0, false
 		}
 		source = got.ScanIndex
-		seenKeys[pos] = true
+		traced = true
 	}
-	return source, len(seenKeys) == len(path.KeyColumns)
+	if !traced || len(seenKeys) != len(path.KeyColumns) {
+		return 0, false
+	}
+	for _, key := range invariants {
+		if !l.indexBindsInvariant(l.scans[source], key.column, key.operator, key.value) {
+			return 0, false
+		}
+	}
+	return source, true
+}
+
+// indexBindsInvariant reports whether the source index scan has a complete
+// equality seek on column with the same operator and the same parameter or
+// literal. Every row the index returns then carries that value, so the
+// lookup's invariant binding equals the index row's own key component.
+func (l *scanLineage) indexBindsInvariant(index *planReportAccessPath, column, operator string, value *spannerpb.PlanNode) bool {
+	if index == nil || !index.ConditionsComplete || !index.HasSeekCondition {
+		return false
+	}
+	scan := l.nodes[index.ScanIndex]
+	for _, predicate := range index.SeekKeyPredicates {
+		if predicate.Kind != plancontract.SeekKeyPredicateEquality || predicate.KeyPosition == nil ||
+			!strings.EqualFold(predicate.Column, column) || predicate.Operator != operator {
+			continue
+		}
+		if sameInvariant(l.seekInvariant(scan, l.nodes[predicate.Index], column), value) {
+			return true
+		}
+	}
+	return false
+}
+
+// seekInvariant returns the parameter or literal operand of a binary
+// equality whose other operand is the scan's own column. Expressions,
+// references and typed NULL literals are not invariants here.
+//
+// Omni plan nodes carry no SQL type for either operand: a Parameter has only
+// {name, type: "scalar"} metadata and a Constant has none. Both equalities
+// compare the same key column with the same operator, so equal operands also
+// have equal types. A NULL parameter value yields the same plan; with the same
+// operator on both sides it selects the same rows in the index and the lookup.
+func (l *scanLineage) seekInvariant(scan, predicate *spannerpb.PlanNode, column string) *spannerpb.PlanNode {
+	links := predicate.GetChildLinks()
+	if len(links) != 2 {
+		return nil
+	}
+	for i, link := range links {
+		local := scalarSlotReference(l.nodes[link.GetChildIndex()])
+		if local == "" {
+			continue
+		}
+		binding, unique := outputSlot(scan, local)
+		if !unique || binding == nil || binding.GetType() != "" || !strings.EqualFold(column, scalarColumn(l.nodes[binding.GetChildIndex()])) {
+			continue
+		}
+		value := l.nodes[links[1-i].GetChildIndex()]
+		switch value.GetDisplayName() {
+		case "Parameter", "Constant":
+		default:
+			continue
+		}
+		description := value.GetShortRepresentation().GetDescription()
+		if value.GetKind() != spannerpb.PlanNode_SCALAR || len(value.GetChildLinks()) != 0 ||
+			len(value.GetShortRepresentation().GetSubqueries()) != 0 || description == "" ||
+			(value.GetDisplayName() == "Constant" && strings.EqualFold(description, "<typed null>")) ||
+			(value.GetDisplayName() == "Parameter" && planParameterName(value) == "") {
+			continue
+		}
+		return value
+	}
+	return nil
+}
+
+// sameInvariant compares parameters by name and literals by their rendered
+// value. Omni also renders auto-parameterized literals as named parameters.
+func sameInvariant(a, b *spannerpb.PlanNode) bool {
+	if a == nil || b == nil || a.GetDisplayName() != b.GetDisplayName() {
+		return false
+	}
+	if a.GetDisplayName() == "Parameter" {
+		return planParameterName(a) == planParameterName(b)
+	}
+	return a.GetShortRepresentation().GetDescription() == b.GetShortRepresentation().GetDescription()
+}
+
+func planParameterName(node *spannerpb.PlanNode) string {
+	name := node.GetMetadata().GetFields()["name"].GetStringValue()
+	if name == "" || node.GetShortRepresentation().GetDescription() != "@"+name {
+		return ""
+	}
+	return name
 }
 
 // The normalized equality points at the exact binary Function. Only its
@@ -238,7 +342,7 @@ func (l *scanLineage) applyInput(use *spannerpb.PlanNode, distributedOnly bool) 
 				return in
 			}
 		default:
-			if !lineagePassThrough(parent) {
+			if !lineagePassThrough(parent) && !mapBranchWrapper(parent) {
 				return nil
 			}
 			in, mapped := l.relationalInputs(parent)
@@ -361,6 +465,28 @@ func lineagePassThrough(node *spannerpb.PlanNode) bool {
 	default:
 		return false
 	}
+}
+
+// mapBranchWrapper accepts local row reducers that Omni places inside an
+// Apply's Map branch above the lookup. applyInput only climbs through them to
+// find the Apply that owns the branch; the lookup's seek still reads that
+// Apply's input. traceOutput must not cross them: an aggregate drops
+// undeclared slots and a sort limit renames its outputs.
+func mapBranchWrapper(node *spannerpb.PlanNode) bool {
+	fields := node.GetMetadata().GetFields()
+	if fields["call_type"].GetStringValue() != "Local" {
+		return false
+	}
+	switch node.GetDisplayName() {
+	case "Sort Limit":
+		return true
+	case "Aggregate":
+		switch fields["iterator_type"].GetStringValue() {
+		case "Hash", "Stream":
+			return true
+		}
+	}
+	return false
 }
 
 // The observed Apply layout has one untyped Input and one Map relation.

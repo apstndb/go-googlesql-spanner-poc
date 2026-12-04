@@ -931,16 +931,30 @@ Both `Search Predicate` and `Search Condition` child links populate `has_search_
 
 In JSON and YAML reports, base-table scans can carry report-only lineage and
 relationship diagnostics (none are exposed to CEL contracts). When a full
-primary-key equality lookup on a base table traces every primary-key operand
-through transparent pass-through and batch slots to a unique secondary-index
-scan on the same table, the
-base scan records `physical_source_index_scan` independently of SQL join intent
-or logical table occurrence counts. Repeated occurrences in a single join can also report
-`self_join_input` when their query block is unambiguous. For direct queries, `index_back_join_candidate` paired with
-`source_index_scan` is assigned only when the physical index source is unique
-and the target table has a single logical occurrence.
+primary-key equality lookup on a base table uses a single same-table
+secondary-index scan that supplies at least one primary-key equality operand,
+the base scan accounts for every primary-key operand before recording
+`physical_source_index_scan`. Each operand must trace to the same index
+through pass-through and batch slots, or be a literal or parameter that the
+index itself uses in the same equality on that key. The field describes the
+physical scan independently of SQL join intent or logical table occurrence counts. Repeated occurrences in a single join can also report
+`self_join_input` when their query block is unambiguous. For direct queries,
+`index_back_join_candidate` paired with `source_index_scan` is assigned only
+when the physical index source is unique and the target table has a single
+logical occurrence.
 
-When tracing through an inner `Cross Apply` or `Distributed Cross Apply`, an undeclared slot passes through unchanged, and a `Batch` or `Map` output must rename one bare slot. The trace enters only the input or `Map` side that contains the slot's single producer along a single-parent relational chain. This covers chained apply joins in which the secondary-index scan follows an unrelated scan under the same `Create Batch`. Multiple or unreachable producers, computed outputs, and other apply operators leave `physical_source_index_scan` unset.
+When tracing through an inner `Cross Apply` or `Distributed Cross Apply`, an
+undeclared slot passes through unchanged, and a `Batch` or `Map` output must
+rename one bare slot. The trace enters only the input or `Map` side that
+contains the slot's single producer along a single-parent relational chain.
+`Local Sort Limit` and `Local Hash`/`Stream Aggregate` wrappers are allowed only
+in the upward walk finding the Apply that owns the `Map` branch. Output-slot
+tracing still stops at those wrappers. This covers chained apply joins in which
+the secondary-index scan follows an unrelated scan under the same `Create Batch`
+as well as `Local Sort Limit` and `Local Hash Aggregate` `Map` shapes. All-invariant
+lookups (no primary-key operand supplied by the index scan), multiple or
+unreachable producers, computed outputs, and other apply operators leave
+`physical_source_index_scan` unset.
 
 Full and summary JSON and YAML reports include an optional
 `unresolved_references` list on each scan condition. This lexically sorted,

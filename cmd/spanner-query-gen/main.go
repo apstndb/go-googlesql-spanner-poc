@@ -595,6 +595,7 @@ func runVet(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(flagOutput(args, stdout, stderr))
 	configPath := fs.String("config", "spanner-query-gen.yaml", "query code generation config file")
 	output := fs.String("output", "text", "vet output format: text, json, or yaml")
+	planOnly := fs.Bool("plan-only", false, "report generated-reader decoding errors as warnings for PLAN inspection")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -624,6 +625,15 @@ func runVet(args []string, stdout, stderr io.Writer) error {
 	}
 	inspection := buildInspectionPlan(config, filepath.Dir(*configPath))
 	report := vetReportFromPlan(inspection.Plan)
+	if *planOnly {
+		for i := range report.Diagnostics {
+			diagnostic := &report.Diagnostics[i]
+			if diagnostic.Stage == "result_decoding" {
+				diagnostic.Severity = "warning"
+				report.Warnings = append(report.Warnings, *diagnostic)
+			}
+		}
+	}
 	report.Diagnostics = append(inspection.Errors, report.Diagnostics...)
 	if inspection.cause != nil {
 		if err := writeVetReportOutput(stdout, stderr, *output, report); err != nil {
