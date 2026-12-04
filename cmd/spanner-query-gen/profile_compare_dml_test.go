@@ -94,7 +94,12 @@ func TestProfileCompareOmniCaptures(t *testing.T) {
 		{"select_base", "update_base", "mixed read and write profiles"},
 		{"update_base", "delete_base", "different DML statements (baseline UPDATE, candidate DELETE)"},
 		{"update_base", "update_zero_base", "different case_id"},
-		{"update_base", "update_return", "returning DML (THEN RETURN) is not supported"},
+		{"update_base", "update_return", "mixed returning (THEN RETURN) and non-returning DML profiles"},
+		{"select_base", "update_return", "mixed read and write profiles"},
+		{"update_return", "update_return_swapped", "different result row multisets"},
+		{"update_return", "update_return_note", "different result row types"},
+		{"update_return", "delete_return", "different DML statements (baseline UPDATE, candidate DELETE)"},
+		{"update_return", "update_return_zero_base", "different case_id"},
 	} {
 		if _, err := runProfileCompareJSON(t, profileFixture(tc.baseline), profileFixture(tc.candidate)); err == nil || !strings.Contains(err.Error(), tc.why) {
 			t.Errorf("%s vs %s: want %q, got %v", tc.baseline, tc.candidate, tc.why, err)
@@ -224,5 +229,106 @@ func TestProfileCompareExecutionSQL(t *testing.T) {
 	})
 	if report, err := runProfileCompareJSON(t, profileFixture("update_base"), hinted); err != nil || report.Candidate.ExecutionSQLSHA256 == "" || report.DMLStatement != "UPDATE" {
 		t.Fatalf("hinted DML execution_sql: %+v, %v", report, err)
+	}
+}
+
+func TestProfileCompareReturningDML(t *testing.T) {
+	for _, tc := range []struct {
+		baseline, candidate string
+		rows                int
+		names, ordered      bool
+	}{
+		{"update_return", "update_return_index", 2, true, true},
+		{"update_return", "update_return_alias", 2, false, true},
+		{"delete_return", "delete_return", 2, true, true},
+		{"update_return_zero_base", "update_return_zero_index", 0, true, true},
+	} {
+		report, err := runProfileCompareJSON(t, profileFixture(tc.baseline), profileFixture(tc.candidate))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.candidate, err)
+		}
+		// Omni reports rows_returned 0, which is only consistent without rows.
+		receipt, warnings := "reported_zero", 2
+		if tc.rows == 0 {
+			receipt, warnings = "consistent", 1
+		}
+		if report.StatementKind != "dml" || report.Equivalence != "returned_rows_and_affected_row_count" ||
+			report.AffectedRows == nil || *report.AffectedRows != int64(tc.rows) || report.ResultRows != tc.rows ||
+			report.ResultMultisetEqual == nil || !*report.ResultMultisetEqual || report.OrderedEqual == nil || *report.OrderedEqual != tc.ordered ||
+			report.ColumnNamesEqual == nil || *report.ColumnNamesEqual != tc.names || len(report.Warnings) != warnings ||
+			report.Baseline.RowsReturnedReceipt != receipt || report.Candidate.RowsReturnedReceipt != receipt {
+			t.Errorf("%s: %+v", tc.candidate, report)
+		}
+	}
+	if report, err := runProfileCompareJSON(t, profileFixture("update_base"), profileFixture("update_index")); err != nil || report.Baseline.RowsReturnedReceipt != "" {
+		t.Errorf("non-returning DML has a rows_returned receipt: %+v, %v", report, err)
+	}
+
+	dir := t.TempDir()
+	queryStats := func(stats map[string]any) map[string]any { return stats["queryStats"].(map[string]any) }
+	accepted := map[string]string{
+		"consistent": "2",
+		"absent":     "",
+	}
+	for want, value := range accepted {
+		candidate := editProfileFixture(t, dir, "update_return_index", func(_, stats map[string]any) {
+			if value == "" {
+				delete(queryStats(stats), "rows_returned")
+			} else {
+				queryStats(stats)["rows_returned"] = value
+			}
+		})
+		report, err := runProfileCompareJSON(t, profileFixture("update_return"), candidate)
+		if err != nil || report.Candidate.RowsReturnedReceipt != want || len(report.Warnings) != 2 {
+			t.Errorf("rows_returned %q: %+v, %v", value, report, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		label, name string
+		edit        func(capture, stats map[string]any)
+		why         string
+	}{
+		{"inconsistent rows_returned", "update_return_index", func(_, stats map[string]any) { queryStats(stats)["rows_returned"] = "1" }, "rows_returned disagrees with captured rows"},
+		{"count above rows", "update_return_index", func(_, stats map[string]any) { stats["rowCountExact"] = "3" }, "returned rows (2) disagree with the exact affected row count (3)"},
+		{"missing count", "update_return_index", func(_, stats map[string]any) { delete(stats, "rowCountExact") }, "missing its exact affected row count"},
+		{"lower bound", "update_return_index", func(_, stats map[string]any) {
+			delete(stats, "rowCountExact")
+			stats["rowCountLowerBound"] = "2"
+		}, "lower-bound row count"},
+		{"missing row type", "update_return_index", func(capture, _ map[string]any) {
+			capture["result_set"].(map[string]any)["metadata"].(map[string]any)["rowType"] = map[string]any{}
+		}, "THEN RETURN and the captured result row type disagree"},
+		{"rows without THEN RETURN", "update_index", func(capture, _ map[string]any) {
+			result := capture["result_set"].(map[string]any)
+			result["rows"] = []any{[]any{"1"}}
+		}, "DML without THEN RETURN captured result rows"},
+		{"row wire type", "update_return_index", func(capture, _ map[string]any) {
+			capture["result_set"].(map[string]any)["rows"].([]any)[0].([]any)[0] = 1
+		}, "row does not match its declared wire type"},
+		{"identity without THEN RETURN", "update_return_index", func(capture, _ map[string]any) {
+			capture["execution_sql"] = capture["sql"]
+			capture["sql"] = "UPDATE Logs SET Tag='x' WHERE Note=@note"
+		}, "sql and execution_sql disagree on THEN RETURN"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			baseline := profileFixture("update_return")
+			if tc.name == "update_index" {
+				baseline = profileFixture("update_base")
+			}
+			candidate := editProfileFixture(t, dir, tc.name, tc.edit)
+			if _, err := runProfileCompareJSON(t, baseline, candidate); err == nil || !strings.Contains(err.Error(), tc.why) {
+				t.Fatalf("want %q, got %v", tc.why, err)
+			}
+		})
+	}
+
+	// The identifying SQL may omit the executed hint but keep THEN RETURN.
+	hinted := editProfileFixture(t, dir, "update_return_index", func(capture, _ map[string]any) {
+		capture["execution_sql"] = capture["sql"]
+		capture["sql"] = "UPDATE Logs SET Tag='x' WHERE Note=@note THEN RETURN Shard, Id"
+	})
+	if report, err := runProfileCompareJSON(t, profileFixture("update_return"), hinted); err != nil || report.Candidate.ExecutionSQLSHA256 == "" {
+		t.Errorf("hinted returning DML: %+v, %v", report, err)
 	}
 }

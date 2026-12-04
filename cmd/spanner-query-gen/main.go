@@ -66,7 +66,7 @@ Subcommands:
   explain-plan   print the resolved generation plan
   plan-report    analyze configured Spanner queries on Omni and print query plans
   profile-compare
-                 compare two captured Spanner PROFILE results offline
+                 compare captured profiles or measure paired read-only queries
   vet            validate the resolved generation plan
   config-schema  print the v1alpha config JSON Schema
   plan-report-schema

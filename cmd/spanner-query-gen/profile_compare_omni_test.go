@@ -18,7 +18,7 @@ import (
 )
 
 // TestIntegrationProfileCompareOnOmni captures PROFILE results for reads and
-// non-returning DML. Every DML runs in a read-write transaction that is rolled
+// DML with and without THEN RETURN. Every DML runs in a read-write transaction that is rolled
 // back, so all captures observe the same seeded rows. With
 // SPANALYZER_PROFILE_COMPARE_EVIDENCE set, the envelopes are written there as
 // the testdata/profile_compare fixtures.
@@ -119,6 +119,13 @@ func TestIntegrationProfileCompareOnOmni(t *testing.T) {
 	zeroBase := capture("update_zero_base", "none", update, "note", "zzz")
 	zeroIndex := capture("update_zero_index", "none", updateIdx, "note", "zzz")
 	returning := capture("update_return", "notes", update+" THEN RETURN Shard, Id", "note", "n")
+	returningIndex := capture("update_return_index", "notes", updateIdx+" THEN RETURN Shard, Id", "note", "n")
+	returningAlias := capture("update_return_alias", "notes", updateIdx+" THEN RETURN Shard AS S, Id AS I", "note", "n")
+	returningSwapped := capture("update_return_swapped", "notes", updateIdx+" THEN RETURN Id, Shard", "note", "n")
+	returningNote := capture("update_return_note", "notes", updateIdx+" THEN RETURN Shard, Note", "note", "n")
+	returningZero := capture("update_return_zero_base", "none", update+" THEN RETURN Shard, Id", "note", "zzz")
+	returningZeroIndex := capture("update_return_zero_index", "none", updateIdx+" THEN RETURN Shard, Id", "note", "zzz")
+	deleteReturning := capture("delete_return", "notes", "DELETE FROM Logs WHERE Note=@note THEN RETURN Shard, Id", "note", "n")
 	// Same case, bindings and exact count (2) as the UPDATE pair.
 	deleted := capture("delete_base", "notes", "DELETE FROM Logs WHERE Note=@note", "note", "n")
 
@@ -143,10 +150,30 @@ func TestIntegrationProfileCompareOnOmni(t *testing.T) {
 			t.Errorf("%s: %+v, %v", filepath.Base(pair[1]), got, err)
 		}
 	}
+	for _, tc := range []struct {
+		a, b        string
+		rows        int
+		names, zero bool
+	}{
+		{returning, returningIndex, 2, true, true},
+		{returning, returningAlias, 2, false, true},
+		{returningZero, returningZeroIndex, 0, true, false},
+	} {
+		got, err := compare(tc.a, tc.b)
+		if err != nil || got.Equivalence != "returned_rows_and_affected_row_count" || got.DMLStatement != "UPDATE" ||
+			got.AffectedRows == nil || *got.AffectedRows != int64(tc.rows) || got.ResultRows != tc.rows ||
+			got.ColumnNamesEqual == nil || *got.ColumnNamesEqual != tc.names || (len(got.Warnings) == 2) != tc.zero {
+			t.Errorf("%s: %+v, %v", filepath.Base(tc.b), got, err)
+		}
+	}
 	for _, tc := range []struct{ a, b, why string }{
 		{selectBase, updateBase, "mixed read and write profiles"},
 		{updateBase, zeroBase, "different case_id"},
-		{updateBase, returning, "returning DML"},
+		{updateBase, returning, "mixed returning (THEN RETURN) and non-returning DML"},
+		{selectBase, returning, "mixed read and write profiles"},
+		{returning, returningSwapped, "different result row multisets"},
+		{returning, returningNote, "different result row types"},
+		{returning, deleteReturning, "different DML statements"},
 		{updateBase, deleted, "different DML statements"},
 	} {
 		if _, err := compare(tc.a, tc.b); err == nil || !strings.Contains(err.Error(), tc.why) {
