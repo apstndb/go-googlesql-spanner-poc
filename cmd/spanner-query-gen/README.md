@@ -634,6 +634,59 @@ See the attribution rules in [scan relationships](PLAN_CONTRACTS.md#logical-acce
 For latency and rows read, use `PROFILE` on
 representative data and `profile-compare` for captured reads.
 
+### Compare indexes for a group of targets
+
+Use `--index-compare-file` to compare the optimizer choice, `_BASE_TABLE`,
+and declared regular secondary indexes across multiple registered targets in
+one Omni process. Targets in the same catalog share a database for the run.
+Save a config-relative JSON file such as `index-targets.json`.
+
+```json
+{
+  "version": "v1alpha1",
+  "targets": [
+    {"target": "FindPayload"},
+    {"target": "FindID", "table": "Samples", "occurrence": 1}
+  ]
+}
+```
+
+```sh
+spanner-query-gen plan-report --config querygen.yaml \
+  --index-compare-file index-targets.json --optimizer-version 9 --output json
+```
+
+Each entry uses the single-target selector rules, including `write/<Name>`
+for supported writes. Use the file by itself in place of the single-target
+index flags. The report records `input.index_compare_file_sha256` and groups
+the variant IDs under `index_comparison_targets`.
+
+### Compare plans before and after a DDL change
+
+Use `plan-compare` to plan the same registered targets against two DDL files
+in one Omni runtime. It applies each file independently to a separate
+database for the selected catalog.
+
+```sh
+spanner-query-gen plan-compare --config querygen.yaml --catalog app \
+  --baseline-ddl baseline.sql --candidate-ddl candidate.sql \
+  --optimizer-version 9 --drop-created-databases --summary
+```
+
+The report records the DDL digests and aligns the plans by target ID. Each
+side includes the SQL digest and a digest of the bind parameter names and
+types. Both use the synthetic bindings from `plan-report`. Use the target
+status to distinguish an operator tree change from missing targets, per-side
+errors, and analysis mismatches. `access_paths_equal` compares the normalized
+access paths separately. Omit `--summary` for the full reports.
+
+For example, on Omni `2026.r4-lts.3` with optimizer version 9, adding
+`SamplesBySeq ON Samples(Seq) STORING (Payload)` to a table keyed by `Id`
+changed `SELECT Payload FROM Samples WHERE Seq = @seq` from a base-table
+scan to an index scan. The corresponding lookup by `Id` kept its plan.
+Use [PROFILE](#compare-captured-profile-results) on representative data to
+measure scan work and latency.
+
 ## Compare seekable key sizes
 
 Choose a registered Spanner GoogleSQL SELECT with one direct table reference
