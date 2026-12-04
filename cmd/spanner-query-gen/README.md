@@ -657,15 +657,18 @@ spanner-query-gen plan-report --config querygen.yaml \
 ```
 
 Each entry uses the single-target selector rules, including `write/<Name>`
-for supported writes. Use the file by itself in place of the single-target
-index flags. The report records `input.index_compare_file_sha256` and groups
+for supported writes. Use the file in place of the single-target index flags,
+and run seek-size comparisons and mutation measurements separately. The
+report records `input.index_compare_file_sha256` and groups
 the variant IDs under `index_comparison_targets`.
 
 ### Compare plans before and after a DDL change
 
 Use `plan-compare` to plan the same registered targets against two DDL files
 in one Omni runtime. It applies each file independently to a separate
-database for the selected catalog.
+database for the selected Spanner GoogleSQL catalog and includes that
+catalog's non-federated targets. Use `--drop-created-databases` to remove
+the databases it creates when using an attached endpoint.
 
 ```sh
 spanner-query-gen plan-compare --config querygen.yaml --catalog app \
@@ -674,15 +677,16 @@ spanner-query-gen plan-compare --config querygen.yaml --catalog app \
 ```
 
 The report records the DDL digests and aligns the plans by target ID. Each
-side includes the SQL digest and a digest of the bind parameter names and
-types. Both use the synthetic bindings from `plan-report`. Use the target
-status to distinguish an operator tree change from missing targets, per-side
-errors, and analysis mismatches. `access_paths_equal` compares the normalized
-access paths separately. Omit `--summary` for the full reports.
+side includes a SQL digest and a digest of the bound parameter names and
+declared types. The planner supplies the synthetic values used by
+`plan-report`. Check the per-target status for operator tree changes,
+missing targets, per-side errors, and analysis mismatches. For comparable
+plans, `access_paths_equal` checks normalized access paths separately. Omit
+`--summary` for the full reports.
 
-For example, on Omni `2026.r4-lts.3` with optimizer version 9, adding
-`SamplesBySeq ON Samples(Seq) STORING (Payload)` to a table keyed by `Id`
-changed `SELECT Payload FROM Samples WHERE Seq = @seq` from a base-table
+For example, on Omni `2026.r4-lts.3` with requested optimizer version 9, adding
+`CREATE INDEX SamplesBySeq ON Samples(Seq) STORING (Payload)` to a table keyed
+by `Id` changed `SELECT Payload FROM Samples WHERE Seq = @seq` from a base-table
 scan to an index scan. The corresponding lookup by `Id` kept its plan.
 Use [PROFILE](#compare-captured-profile-results) on representative data to
 measure scan work and latency.
