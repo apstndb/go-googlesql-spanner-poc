@@ -957,11 +957,26 @@ join from a child self-join. The remaining child scan still reports
 `logical_table_reference_count: 2` and `self_join_input`.
 [Join-elimination fixtures](plan_report_join_elimination_test.go)
 
-Views, TVFs, `GRAPH_TABLE`, unresolved names, and paths that could refer to
-an array through a range variable can hide or change which table a query
-reads. The report omits logical annotations for those queries. It also omits
-statement-wide counts for `WITH` and pipe syntax. Physical lineage remains
-available wherever the plan supports it.
+### Table references in CTEs, pipe queries, and DML
+
+CTE names resolve in their lexical scope. A declared table receives
+`logical_table_reference_count` when each syntactic reference to it has one
+route from the statement through the CTE use chain. A table referenced in an unused or reused definition has no count or
+single-reference candidate. A direct self-join within one textual block can
+still report `self_join_input`. Another table with a clear reference count can keep its own
+annotation. The count describes SQL references. Actual scan executions
+depend on the plan and data.
+
+Logical attribution covers `FROM`-first and `SELECT`-based pipe queries with
+parsed `SELECT`, `WHERE`, `AS`, `SET` and `LIMIT` operators. An `UPDATE` or
+`DELETE` target counts as one reference along with any references in its
+subqueries. For example, an update whose target also occurs once in a subquery
+has a count of two. Physical lookup provenance can still be available.
+
+Views, TVFs, `GRAPH_TABLE`, ambiguous table paths, nested DML, and unsupported
+pipe operators leave logical attribution unavailable. The report can still
+emit `physical_source_index_scan` wherever the plan proves the relationship.
+[GoogleSQL pipe syntax](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/pipe-syntax)
 
 When tracing through an inner `Cross Apply` or `Distributed Cross Apply`, an
 undeclared slot passes through unchanged, and a `Batch` or `Map` output must

@@ -62,104 +62,175 @@ func annotateScanRelationships(sql string, plan *spannerpb.QueryPlan, paths []pl
 	}
 }
 
-// scanRelationshipOccurrences counts logical table references in a query.
-// counts holds statement-wide references when the SQL exposes its table
-// occurrences. One reference lets us attribute a proven physical lookup to
-// that reference. With several, the same PLAN shape can feed a lookup from
-// another reference's index scan. repeated identifies tables whose references
-// all sit in one SELECT block's FROM clause.
+// scanRelationshipOccurrences counts logical table references in a query,
+// UPDATE or DELETE. A reference resolves through lexically scoped WITH names:
+// CTE i is visible to later CTEs and to its query body, and inside its own
+// body its name still names a table. Every other one-part FROM name, the DML
+// target and a schema-qualified path name a table.
+//
+// A reference's use count is syntactic: one in the statement body, and for a
+// reference inside a CTE the sum of the use counts of that CTE's references.
+// It is not an execution count; correlation can still run one source many
+// times. counts holds the number of a table's references when every one of
+// them has use count 1. A reference in an unused or reused CTE leaves its
+// table without a count, because the PLAN can evaluate a CTE once or per
+// reference. One counted reference lets us attribute a proven physical lookup
+// to it. With several, the same PLAN shape can feed a lookup from another
+// reference's index scan.
+//
+// repeated identifies tables whose references all sit in one SELECT block's
+// FROM clause. It is textual and ignores use counts: a self-join inside a
+// reused CTE is still a self-join, although its table has no count and no
+// single-owner hint.
 //
 // A visible table has a base-table scan in the PLAN or is a DDL table of the
-// target's catalog. Views, synonyms, TVFs, GRAPH_TABLE and other sources that
-// can hide references suppress counts and logical hints. A two-part path is a
-// schema-qualified table only when its first part names no range variable or
-// alias in the statement; otherwise it can be a correlated array path such as
-// s.Arr that happens to spell a declared table.
-// WITH and pipe syntax can also hide references through reuse, so report no
-// statement-wide count for those forms.
+// target's catalog. Views, synonyms, TVFs, GRAPH_TABLE, nested DML and other
+// sources that can hide references make the statement opaque. A two-part path
+// is a schema-qualified table only when its first part names no range
+// variable or alias in the statement; otherwise it can be a correlated array
+// path such as s.Arr that happens to spell a declared table. Pipe operators
+// parse only when they add no relation (memefish supports SELECT, WHERE, AS,
+// SET and LIMIT); their subqueries are walked like any other.
 func scanRelationshipOccurrences(sql string, visible map[string]bool) (counts map[string]int, repeated map[string]bool) {
 	statements, err := memefish.ParseStatements("", sql)
 	if err != nil || len(statements) != 1 {
 		return nil, nil
 	}
-	stmt, ok := statements[0].(*ast.QueryStatement)
-	if !ok {
-		return nil, nil
-	}
 
-	counts = map[string]int{}
-	shadowed := map[string]bool{}
-	selects := map[*ast.Select]map[string]int{}
-	opaque, nested := false, false
-	reference := func(name string) { counts[strings.ToLower(name)]++ }
-	// Range variables: table names, implicit path tail names, CTE names and
-	// FROM aliases anywhere in the statement. Scopes are not resolved, so a
-	// qualifier that names one in any scope fails closed, even when the name is
-	// not visible at the path. Select-list aliases cannot qualify a FROM path.
+	// cte is a WITH definition. uses holds the definition that contains each
+	// reference to it; nil stands for the statement body.
+	type cte struct {
+		uses         []*cte
+		multiplicity int
+		resolved     bool
+	}
+	type scope struct {
+		parent *scope
+		name   string
+		def    *cte
+	}
+	lookup := func(env *scope, name string) *cte {
+		for ; env != nil; env = env.parent {
+			if env.name == name {
+				return env.def
+			}
+		}
+		return nil
+	}
+	type reference struct {
+		name  string
+		owner *cte
+		block *ast.Select
+	}
+	var refs []reference
+	opaque := false
+	// Range variables: table names, implicit path tail names, CTE names, FROM
+	// aliases, pipe AS names and the DML target name anywhere in the
+	// statement. Scopes are not resolved for path qualifiers, so a qualifier
+	// that names one in any scope fails closed, even when the name is not
+	// visible at the path. Select-list aliases cannot qualify a FROM path.
 	ranges := map[string]bool{}
 	selectAliases := map[*ast.AsAlias]bool{}
 	var qualifiers []string
-	ast.Inspect(stmt, func(node ast.Node) bool {
-		switch n := node.(type) {
-		case *ast.With:
-			nested = true
-			for _, cte := range n.CTEs {
-				shadowed[strings.ToLower(cte.Name.Name)] = true
-				ranges[strings.ToLower(cte.Name.Name)] = true
-			}
-		case *ast.Query:
-			if len(n.PipeOperators) != 0 {
-				nested = true
-			}
-		case *ast.TVFCallExpr, *ast.GraphTableExpr:
-			opaque = true
-		case *ast.Alias:
-			selectAliases[n.As] = true
-		case *ast.AsAlias:
-			if !selectAliases[n] {
-				ranges[strings.ToLower(n.Alias.Name)] = true
-			}
-		case *ast.TableName:
-			reference(n.Table.Name)
-			ranges[strings.ToLower(n.Table.Name)] = true
-		case *ast.PathTableExpr:
-			ids := n.Path.Idents
-			// Without AS, a path's last part is its implicit range variable
-			// (FROM app.Records, Records.Arr). WITH OFFSET applies only to
-			// arrays, and its default name is offset.
-			if n.As == nil {
-				ranges[strings.ToLower(ids[len(ids)-1].Name)] = true
-			}
-			if n.WithOffset != nil {
+	// blocks maps a direct FROM table of a SELECT block to that block.
+	blocks := map[ast.Node]*ast.Select{}
+	table := func(node ast.Node, name string, owner *cte) {
+		refs = append(refs, reference{strings.ToLower(name), owner, blocks[node]})
+	}
+
+	var walk func(root ast.Node, env *scope, owner *cte)
+	walk = func(root ast.Node, env *scope, owner *cte) {
+		ast.Inspect(root, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.Query:
+				inner := env
+				if n.With != nil {
+					for _, c := range n.With.CTEs {
+						def := &cte{}
+						walk(c.QueryExpr, inner, def)
+						name := strings.ToLower(c.Name.Name)
+						inner = &scope{inner, name, def}
+						ranges[name] = true
+					}
+				}
+				walk(n.Query, inner, owner)
+				if n.OrderBy != nil {
+					walk(n.OrderBy, inner, owner)
+				}
+				if n.Limit != nil {
+					walk(n.Limit, inner, owner)
+				}
+				for _, op := range n.PipeOperators {
+					if as, ok := op.(*ast.PipeAs); ok {
+						ranges[strings.ToLower(as.Alias.Name)] = true
+					}
+					walk(op, inner, owner)
+				}
+				return false
+			case *ast.TVFCallExpr, *ast.GraphTableExpr, *ast.UpdateItemDML:
 				opaque = true
-				if n.WithOffset.As == nil {
-					ranges["offset"] = true
+			case *ast.Alias:
+				selectAliases[n.As] = true
+			case *ast.AsAlias:
+				if !selectAliases[n] {
+					ranges[strings.ToLower(n.Alias.Name)] = true
+				}
+			case *ast.TableName:
+				name := strings.ToLower(n.Table.Name)
+				ranges[name] = true
+				if def := lookup(env, name); def != nil {
+					def.uses = append(def.uses, owner)
+				} else {
+					table(n, n.Table.Name, owner)
+				}
+			case *ast.PathTableExpr:
+				ids := n.Path.Idents
+				// Without AS, a path's last part is its implicit range variable
+				// (FROM app.Records, Records.Arr). WITH OFFSET applies only to
+				// arrays, and its default name is offset.
+				if n.As == nil {
+					ranges[strings.ToLower(ids[len(ids)-1].Name)] = true
+				}
+				if n.WithOffset != nil {
+					opaque = true
+					if n.WithOffset.As == nil {
+						ranges["offset"] = true
+					}
+				}
+				if len(ids) == 2 {
+					table(n, ids[0].Name+"."+ids[1].Name, owner)
+					qualifiers = append(qualifiers, strings.ToLower(ids[0].Name))
+				} else {
+					opaque = true
+				}
+			case *ast.Select:
+				if n.From == nil {
+					break
+				}
+				if direct, ok := directFromTables(n.From.Source); ok {
+					for _, t := range direct {
+						blocks[t] = n
+					}
 				}
 			}
-			if len(ids) == 2 {
-				reference(ids[0].Name + "." + ids[1].Name)
-				qualifiers = append(qualifiers, strings.ToLower(ids[0].Name))
-			} else {
-				opaque = true
-			}
-		case *ast.Select:
-			if n.From == nil {
-				break
-			}
-			tables, err := comparisonTables(n.From.Source)
-			if err != nil {
-				break
-			}
-			block := map[string]int{}
-			for _, table := range tables {
-				block[strings.ToLower(table.name)]++
-			}
-			selects[n] = block
-		}
-		return true
-	})
-	for name := range counts {
-		if !visible[name] && !shadowed[name] {
+			return true
+		})
+	}
+
+	switch stmt := statements[0].(type) {
+	case *ast.QueryStatement:
+		walk(stmt, nil, nil)
+	case *ast.Update:
+		dmlTarget(stmt.TableName, stmt.As, ranges, &qualifiers, &opaque, func(name string) { table(nil, name, nil) })
+		walk(stmt, nil, nil)
+	case *ast.Delete:
+		dmlTarget(stmt.TableName, stmt.As, ranges, &qualifiers, &opaque, func(name string) { table(nil, name, nil) })
+		walk(stmt, nil, nil)
+	default:
+		return nil, nil
+	}
+	for _, ref := range refs {
+		if !visible[ref.name] {
 			opaque = true
 		}
 	}
@@ -171,18 +242,99 @@ func scanRelationshipOccurrences(sql string, visible map[string]bool) (counts ma
 	if opaque {
 		return nil, nil
 	}
+
+	// A definition's use count is the sum of its references' use counts; the
+	// statement body counts once. Non-recursive WITH makes the uses acyclic.
+	// Only 0, 1 and more matter, so the sum saturates at 2: chained CTEs that
+	// each reference the previous one twice would otherwise overflow.
+	var multiplicity func(def *cte) int
+	multiplicity = func(def *cte) int {
+		if def == nil {
+			return 1
+		}
+		if !def.resolved {
+			def.resolved = true
+			for _, use := range def.uses {
+				if def.multiplicity += multiplicity(use); def.multiplicity >= 2 {
+					def.multiplicity = 2
+					break
+				}
+			}
+		}
+		return def.multiplicity
+	}
+	counts = map[string]int{}
+	total := map[string]int{}
+	withheld := map[string]bool{}
+	perBlock := map[*ast.Select]map[string]int{}
+	for _, ref := range refs {
+		total[ref.name]++
+		if multiplicity(ref.owner) == 1 {
+			counts[ref.name]++
+		} else {
+			withheld[ref.name] = true
+		}
+		if ref.block != nil {
+			if perBlock[ref.block] == nil {
+				perBlock[ref.block] = map[string]int{}
+			}
+			perBlock[ref.block][ref.name]++
+		}
+	}
+	for name := range withheld {
+		delete(counts, name)
+	}
 	repeated = map[string]bool{}
-	for _, block := range selects {
+	for _, block := range perBlock {
 		for name, count := range block {
-			if count > 1 && count == counts[name] && !shadowed[name] {
+			if count > 1 && count == total[name] {
 				repeated[name] = true
 			}
 		}
 	}
-	if nested {
-		return nil, repeated
-	}
 	return counts, repeated
+}
+
+// dmlTarget records an UPDATE or DELETE target: one part names a table and
+// two parts a schema-qualified table. Its alias or last part is a range
+// variable of the statement.
+func dmlTarget(path *ast.Path, as *ast.AsAlias, ranges map[string]bool, qualifiers *[]string, opaque *bool, table func(string)) {
+	ids := path.Idents
+	if as == nil {
+		ranges[strings.ToLower(ids[len(ids)-1].Name)] = true
+	}
+	switch len(ids) {
+	case 1:
+		table(ids[0].Name)
+	case 2:
+		table(ids[0].Name + "." + ids[1].Name)
+		*qualifiers = append(*qualifiers, strings.ToLower(ids[0].Name))
+	default:
+		*opaque = true
+	}
+}
+
+// directFromTables returns the table sources of a FROM clause made only of
+// tables and joins of tables. Its callers use the nodes to associate each
+// physical table name with its own SELECT block.
+func directFromTables(expr ast.TableExpr) ([]ast.Node, bool) {
+	switch t := expr.(type) {
+	case *ast.TableName:
+		return []ast.Node{t}, true
+	case *ast.PathTableExpr:
+		if len(t.Path.Idents) != 2 || t.WithOffset != nil {
+			return nil, false
+		}
+		return []ast.Node{t}, true
+	case *ast.Join:
+		left, ok := directFromTables(t.Left)
+		if !ok {
+			return nil, false
+		}
+		right, ok := directFromTables(t.Right)
+		return append(left, right...), ok
+	}
+	return nil, false
 }
 
 type scanLineage struct {
