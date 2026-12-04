@@ -24,6 +24,7 @@ type profileBatchManifest struct {
 type profileBatchComparison struct {
 	Version       string              `json:"version"`
 	ReadTimestamp *time.Time          `json:"read_timestamp,omitempty"`
+	Schedule      *profileSchedule    `json:"schedule,omitempty"`
 	Comparisons   []profileComparison `json:"comparisons"`
 }
 
