@@ -47,8 +47,12 @@ go run ./cmd/spanner-query-gen generate --config testdata/querygen.yaml --out -
 Use `profile-compare --batch pairs.json` for saved captures, or
 `profile-compare --capture workload.json --database <resource>` to execute
 read-only query pairs in one snapshot on an existing seeded database.
-An omitted `seek_count` appears as `null`, including on some base-table
-back-lookups. Use repeated measurements on representative data for latency.
+Use `--warmup 1 --repeat 4` to discard a warmup pair per binding and collect
+four measured rounds with alternating execution order. Add
+`baseline_execution_sql` or `candidate_execution_sql` when sending a hinted
+variant while preserving its identifying SQL. An omitted `seek_count` appears
+as `null`, including on some base-table back-lookups. Compare latency using
+representative data and bindings.
 
 **Capture DML.** Use saved captures from isolated ordinary read-write DML,
 such as transactions that roll back. Prefer low-level `ExecuteSql` to

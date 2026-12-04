@@ -80,6 +80,9 @@ type profileComparison struct {
 	Warnings            []string       `json:"warnings,omitempty"`
 	Baseline            profileMetrics `json:"baseline"`
 	Candidate           profileMetrics `json:"candidate"`
+	// Samples lists the measured rounds of a scheduled capture in execution
+	// order; Baseline and Candidate repeat its first round.
+	Samples []profileSample `json:"samples,omitempty"`
 }
 
 const profileDMLWarning = "DML profiles match only on the exact affected-row count under the same bindings; " +
@@ -120,6 +123,8 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	batch := fs.String("batch", "", "JSON manifest of PROFILE capture pairs")
 	capture := fs.String("capture", "", "JSON workload of read-only PROFILE query pairs")
 	database := fs.String("database", "", "Spanner database resource for --capture")
+	warmup := fs.Int("warmup", 0, "unreported warmup rounds per --capture pair")
+	repeat := fs.Int("repeat", 1, "measured rounds per --capture pair; even rounds run the candidate first")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -131,11 +136,24 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
+	scheduled := false
+	fs.Visit(func(f *flag.Flag) { scheduled = scheduled || f.Name == "warmup" || f.Name == "repeat" })
+	if scheduled && *capture == "" {
+		return errors.New("--warmup and --repeat require --capture")
+	}
+	if *warmup < 0 || *repeat < 1 {
+		return errors.New("--warmup must be at least 0 and --repeat at least 1")
+	}
 	if *capture != "" {
 		if *baseline != "" || *candidate != "" || *batch != "" {
 			return errors.New("--capture cannot be combined with --batch, --baseline, or --candidate")
 		}
-		report, err := captureAndCompareProfiles(*database, *capture)
+		var schedule *profileSchedule
+		// The defaults keep the unscheduled report.
+		if *warmup != 0 || *repeat != 1 {
+			schedule = &profileSchedule{Warmup: *warmup, Repeat: *repeat, Order: profileAlternatingOrder}
+		}
+		report, err := captureAndCompareProfiles(*database, *capture, schedule)
 		if err != nil {
 			return err
 		}

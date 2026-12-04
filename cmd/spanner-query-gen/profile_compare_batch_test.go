@@ -84,6 +84,12 @@ func TestProfileReadWorkloadValidation(t *testing.T) {
 		{"reject duplicate binding", strings.Replace(base, `"id":{"type"`, `"id":{},"id":{"type"`, 1), "pair 1: duplicate field"},
 		{"reject duplicate manifest field", strings.Replace(base, `"pairs":`, `"PAIRS":[],"pairs":`, 1), "duplicate field"},
 		{"reject malformed typed value", strings.Replace(base, `"value":"1"`, `"value":"x"`, 1), "invalid typed binding"},
+		{"execution SQL", strings.Replace(base, `"bindings"`, `"baseline_execution_sql":"@{OPTIMIZER_VERSION=9} SELECT @id AS id","candidate_execution_sql":"SELECT @ID AS renamed","bindings"`, 1), ""},
+		{"reject blank execution SQL", strings.Replace(base, `"bindings"`, `"candidate_execution_sql":" ","bindings"`, 1), "empty candidate_execution_sql"},
+		{"reject write execution SQL", strings.Replace(base, `"bindings"`, `"baseline_execution_sql":"DELETE FROM T WHERE Id=@id","bindings"`, 1), "read-only queries"},
+		{"reject execution binding drift", strings.Replace(base, `"bindings"`, `"candidate_execution_sql":"SELECT @id AS renamed, @extra AS x","bindings"`, 1), "binding"},
+		{"reject unparseable execution SQL", strings.Replace(base, `"bindings"`, `"baseline_execution_sql":"SELECT FROM","bindings"`, 1), "one parseable"},
+		{"reject duplicate execution field", strings.Replace(base, `"bindings"`, `"baseline_execution_sql":"SELECT @id AS id","Baseline_Execution_SQL":"SELECT @id AS id","bindings"`, 1), "duplicate field"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := readProfileWorkload([]byte(tt.manifest))
@@ -107,9 +113,76 @@ func TestProfileCompareCaptureFlags(t *testing.T) {
 		{[]string{"--capture", "workload.json", "--batch", "batch.json"}, "--capture cannot be combined"},
 		{[]string{"--batch", "batch.json", "--baseline", "summary.json"}, "--batch cannot be combined"},
 		{[]string{"--database", "projects/p/instances/i/databases/d"}, "--database requires --capture"},
+		{[]string{"--batch", "batch.json", "--repeat", "2"}, "--warmup and --repeat require --capture"},
+		{[]string{"--baseline", "a.json", "--candidate", "b.json", "--warmup", "0"}, "--warmup and --repeat require --capture"},
+		{[]string{"--capture", "workload.json", "--repeat", "0"}, "--repeat at least 1"},
+		{[]string{"--capture", "workload.json", "--warmup", "-1"}, "--warmup must be at least 0"},
+		{[]string{"--capture", "workload.json", "--repeat", "99999999999999999999"}, "invalid value"},
 	} {
 		if err := run(append([]string{"profile-compare"}, tt.flags...), &bytes.Buffer{}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Fatalf("%v: want %q, got %v", tt.flags, tt.want, err)
 		}
+	}
+}
+
+func TestProfileSameRowsAcrossRounds(t *testing.T) {
+	first, err := loadProfile(profileFixture("select_base"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Column names may differ; types and the row multiset may not.
+	renamed, err := loadProfile(profileFixture("select_renamed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sameProfileRows(first, renamed); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		label string
+		edit  func(capture, stats map[string]any)
+		want  string
+	}{
+		{"dropped row", func(capture, stats map[string]any) {
+			rs := capture["result_set"].(map[string]any)
+			rs["rows"] = rs["rows"].([]any)[:1]
+			stats["queryStats"].(map[string]any)["rows_returned"] = "1"
+		}, "row multiset differs from the first measured round (2 rows, now 1)"},
+		{"changed value", func(capture, _ map[string]any) {
+			rows := capture["result_set"].(map[string]any)["rows"].([]any)
+			rows[0].([]any)[0] = "99"
+		}, "row multiset differs"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			edited, err := loadProfile(editProfileFixture(t, dir, "select_renamed", tc.edit))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sameProfileRows(first, edited); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+	edited, err := loadProfile(editProfileFixture(t, dir, "select_renamed", func(capture, _ map[string]any) {
+		fields := capture["result_set"].(map[string]any)["metadata"].(map[string]any)["rowType"].(map[string]any)["fields"].([]any)
+		fields[0].(map[string]any)["type"] = map[string]any{"code": "STRING"}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sameProfileRows(first, edited); err == nil || !strings.Contains(err.Error(), "row type differs") {
+		t.Fatalf("changed row type: %v", err)
+	}
+}
+
+// Unscheduled reports keep their earlier shape.
+func TestProfileUnscheduledReportShape(t *testing.T) {
+	data, err := json.Marshal(profileBatchComparison{Version: "v1alpha1", Comparisons: []profileComparison{{CaseID: "c"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "schedule") || strings.Contains(string(data), "samples") {
+		t.Fatalf("unscheduled report: %s", data)
 	}
 }

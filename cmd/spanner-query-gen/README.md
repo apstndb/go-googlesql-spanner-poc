@@ -927,6 +927,10 @@ Usage of spanner-query-gen profile-compare:
         JSON workload of read-only PROFILE query pairs
   -database string
         Spanner database resource for --capture
+  -repeat int
+        measured rounds per --capture pair; even rounds run the candidate first (default 1)
+  -warmup int
+        unreported warmup rounds per --capture pair
 ```
 
 Run `spanner-query-gen profile-compare --baseline base.json --candidate index.json`
@@ -1046,8 +1050,6 @@ go run ./cmd/spanner-query-gen profile-compare \
   pair fails eligibility or execution, the command suppresses report output and
   identifies the failing pair by its 1-based position. Use the array position
   when repeating a `case_id` in the same manifest.
-- Live capture runs the baseline first in each pair. Repeat measurements with
-  the query order reversed before drawing conclusions from elapsed time or CPU.
 - Omitted `seek_count` (`null`) reflects backend omission (unavailable
   statistics, including some back-join base scans).
 - Compare saved DML captures with `--batch` or `--baseline` and
@@ -1057,6 +1059,14 @@ go run ./cmd/spanner-query-gen profile-compare \
   does not preserve exact vs. lower-bound status or distinguish a missing count
   from zero. Low-level `ExecuteSql` preserves the stats `oneof`
   (`rowCountExact` or `rowCountLowerBound`). [Go RowIterator](https://pkg.go.dev/cloud.google.com/go/spanner#RowIterator)
+
+### Repeat live PROFILE reads
+
+Use `--warmup N` (default `0`) and `--repeat N` (default `1`) with `profile-compare --capture` to run repeated live read-only comparisons, for example `spanner-query-gen profile-compare --capture workload.json --database <resource> --warmup 1 --repeat 4`.
+
+- **Execution and snapshot rules:** All warmup and measured rounds for a workload run inside one `ReadOnlyTransaction` snapshot. For each pair, warmups run baseline first and are excluded from reported timings; only measured rounds alternate execution order (`baseline` first on round `1`, `candidate` first on round `2`, and so on). Both warmup and measured pairs require matching query results, and every measured round verifies stable typed results against the first measured round.
+- **Statement identity vs. executed hints:** `baseline_sql` and `candidate_sql` identify the compared statements, while optional `baseline_execution_sql` and `candidate_execution_sql` supply the exact SQL sent to Spanner (such as adding a `FORCE_INDEX` hint). Execution SQL shares the same typed `bindings`, requires matching server `query_text`, and reports both `sql_sha256` and `execution_sql_sha256` when supplied.
+- **Report shape and interpretation:** At defaults (`--warmup 0 --repeat 1`), the report keeps its standard JSON shape and baseline-first order. When sampling is enabled, the top-level report adds `schedule` (`{warmup, repeat, order: "alternating_baseline_first"}`) and each comparison adds an ordered `samples` array (`[{round, first, ordered_equal, baseline, candidate}]`, with `elapsed_time` and `cpu_time` when reported), while each comparison’s `baseline` and `candidate` metrics describe the first measured pair. Warmup and alternating order help limit cold-start and order bias; when the backend omits `seek_count`, JSON still emits `null`.
 
 ## Closed SQL choices
 

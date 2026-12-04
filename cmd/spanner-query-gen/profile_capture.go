@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"cloud.google.com/go/spanner"
@@ -13,6 +14,7 @@ import (
 	"github.com/cloudspannerecosystem/memefish/ast"
 	"google.golang.org/api/iterator"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -22,10 +24,35 @@ type profileWorkload struct {
 }
 
 type profileWorkloadPair struct {
-	CaseID    string          `json:"case_id"`
-	Baseline  string          `json:"baseline_sql"`
-	Candidate string          `json:"candidate_sql"`
-	Bindings  profileBindings `json:"bindings"`
+	CaseID    string `json:"case_id"`
+	Baseline  string `json:"baseline_sql"`
+	Candidate string `json:"candidate_sql"`
+	// The optional execution texts are sent to Spanner in place of the
+	// identifying SQL, for example with added hints. Spanner's query_text
+	// must attest each one.
+	BaselineExecution  string          `json:"baseline_execution_sql,omitempty"`
+	CandidateExecution string          `json:"candidate_execution_sql,omitempty"`
+	Bindings           profileBindings `json:"bindings"`
+}
+
+// profileSchedule repeats each pair's capture. Warmup rounds are compared
+// but not reported. Measured round k runs the baseline first when k is odd
+// and the candidate first when k is even.
+type profileSchedule struct {
+	Warmup int    `json:"warmup"`
+	Repeat int    `json:"repeat"`
+	Order  string `json:"order"`
+}
+
+const profileAlternatingOrder = "alternating_baseline_first"
+
+// profileSample is one measured round of a pair, in execution order.
+type profileSample struct {
+	Round        int            `json:"round"`
+	First        string         `json:"first"`
+	OrderedEqual bool           `json:"ordered_equal"`
+	Baseline     profileMetrics `json:"baseline"`
+	Candidate    profileMetrics `json:"candidate"`
 }
 
 type preparedProfilePair struct {
@@ -33,7 +60,7 @@ type preparedProfilePair struct {
 	params map[string]any
 }
 
-func captureAndCompareProfiles(database, path string) (profileBatchComparison, error) {
+func captureAndCompareProfiles(database, path string, schedule *profileSchedule) (profileBatchComparison, error) {
 	if strings.TrimSpace(database) == "" {
 		return profileBatchComparison{}, errors.New("--capture requires --database")
 	}
@@ -51,7 +78,7 @@ func captureAndCompareProfiles(database, path string) (profileBatchComparison, e
 		return profileBatchComparison{}, err
 	}
 	defer client.Close()
-	return executeProfileWorkload(ctx, client, pairs)
+	return executeProfileWorkload(ctx, client, pairs, schedule)
 }
 
 func readProfileWorkload(data []byte) ([]preparedProfilePair, error) {
@@ -93,7 +120,19 @@ func prepareProfilePair(pair profileWorkloadPair) (preparedProfilePair, error) {
 		binds[key] = profileBind{typ: typ}
 		out.params[name] = spanner.GenericColumnValue{Type: typ, Value: value}
 	}
-	for _, sql := range []string{pair.Baseline, pair.Candidate} {
+	texts := []string{pair.Baseline, pair.Candidate}
+	for _, execution := range []struct{ name, sql string }{
+		{"baseline_execution_sql", pair.BaselineExecution}, {"candidate_execution_sql", pair.CandidateExecution},
+	} {
+		if execution.sql == "" {
+			continue
+		}
+		if strings.TrimSpace(execution.sql) == "" {
+			return out, fmt.Errorf("empty %s", execution.name)
+		}
+		texts = append(texts, execution.sql)
+	}
+	for _, sql := range texts {
 		statements, err := memefish.ParseStatements("", sql)
 		if err != nil || len(statements) != 1 {
 			return out, errors.New("each capture requires one parseable GoogleSQL query")
@@ -108,24 +147,16 @@ func prepareProfilePair(pair profileWorkloadPair) (preparedProfilePair, error) {
 	return out, nil
 }
 
-func executeProfileWorkload(ctx context.Context, client *spanner.Client, pairs []preparedProfilePair) (profileBatchComparison, error) {
+func executeProfileWorkload(ctx context.Context, client *spanner.Client, pairs []preparedProfilePair, schedule *profileSchedule) (profileBatchComparison, error) {
 	tx := client.ReadOnlyTransaction()
 	defer tx.Close()
 	report := profileBatchComparison{
-		Version: "v1alpha1", Comparisons: make([]profileComparison, 0, len(pairs)),
+		Version: "v1alpha1", Schedule: schedule, Comparisons: make([]profileComparison, 0, len(pairs)),
 	}
 	for i, pair := range pairs {
-		baseline, err := captureReadProfile(ctx, tx, pair, pair.Baseline)
+		comparison, err := captureProfilePair(ctx, tx, fmt.Sprintf("PROFILE workload pair %d", i+1), pair, schedule)
 		if err != nil {
-			return profileBatchComparison{}, fmt.Errorf("PROFILE workload pair %d baseline: %w", i+1, err)
-		}
-		candidate, err := captureReadProfile(ctx, tx, pair, pair.Candidate)
-		if err != nil {
-			return profileBatchComparison{}, fmt.Errorf("PROFILE workload pair %d candidate: %w", i+1, err)
-		}
-		comparison, err := compareProfiles(baseline, candidate)
-		if err != nil {
-			return profileBatchComparison{}, fmt.Errorf("PROFILE workload pair %d: %w", i+1, err)
+			return profileBatchComparison{}, err
 		}
 		report.Comparisons = append(report.Comparisons, comparison)
 	}
@@ -135,9 +166,109 @@ func executeProfileWorkload(ctx context.Context, client *spanner.Client, pairs [
 	return report, nil
 }
 
-func captureReadProfile(ctx context.Context, tx *spanner.ReadOnlyTransaction, pair preparedProfilePair, sql string) (*loadedProfile, error) {
+// captureProfilePair runs one pair's schedule. Without a schedule it captures
+// the baseline and then the candidate once, as before. Every round, warmups
+// included, must compare equal within the pair, and every measured round must
+// return the same typed row multiset as the first measured round.
+func captureProfilePair(ctx context.Context, tx *spanner.ReadOnlyTransaction, label string, pair preparedProfilePair, schedule *profileSchedule) (profileComparison, error) {
+	// round prefixes its errors with name, e.g. "PROFILE workload pair 1 round 2".
+	round := func(name string, candidateFirst bool) (profileComparison, *loadedProfile, error) {
+		sides := []struct {
+			name, sql, execution string
+			out                  **loadedProfile
+		}{{"baseline", pair.Baseline, pair.BaselineExecution, nil}, {"candidate", pair.Candidate, pair.CandidateExecution, nil}}
+		var baseline, candidate *loadedProfile
+		sides[0].out, sides[1].out = &baseline, &candidate
+		if candidateFirst {
+			sides[0], sides[1] = sides[1], sides[0]
+		}
+		for _, side := range sides {
+			profile, err := captureReadProfile(ctx, tx, pair, side.sql, side.execution)
+			if err != nil {
+				return profileComparison{}, nil, fmt.Errorf("%s %s: %w", name, side.name, err)
+			}
+			*side.out = profile
+		}
+		comparison, err := compareProfiles(baseline, candidate)
+		if err != nil {
+			return profileComparison{}, nil, fmt.Errorf("%s: %w", name, err)
+		}
+		return comparison, baseline, nil
+	}
+	if schedule == nil {
+		comparison, _, err := round(label, false)
+		return comparison, err
+	}
+	for w := range schedule.Warmup {
+		if _, _, err := round(fmt.Sprintf("%s warmup %d", label, w+1), false); err != nil {
+			return profileComparison{}, err
+		}
+	}
+	var first profileComparison
+	var reference *loadedProfile
+	for i := range schedule.Repeat {
+		k := i + 1
+		candidateFirst := k%2 == 0
+		comparison, baseline, err := round(fmt.Sprintf("%s round %d", label, k), candidateFirst)
+		if err != nil {
+			return profileComparison{}, err
+		}
+		if reference == nil {
+			first, reference = comparison, baseline
+			first.Samples = make([]profileSample, 0, min(schedule.Repeat, 64))
+		} else if err := sameProfileRows(reference, baseline); err != nil {
+			return profileComparison{}, fmt.Errorf("%s round %d: %w", label, k, err)
+		}
+		order := "baseline"
+		if candidateFirst {
+			order = "candidate"
+		}
+		first.Samples = append(first.Samples, profileSample{
+			Round: k, First: order, OrderedEqual: *comparison.OrderedEqual,
+			Baseline: comparison.Baseline, Candidate: comparison.Candidate,
+		})
+	}
+	return first, nil
+}
+
+// sameProfileRows compares a measured round's typed rows with the first
+// measured round. Volatile expressions can differ within one snapshot.
+func sameProfileRows(reference, got *loadedProfile) error {
+	left, right := reference.result.GetMetadata().GetRowType().GetFields(), got.result.GetMetadata().GetRowType().GetFields()
+	if len(left) != len(right) {
+		return errors.New("result row type differs from the first measured round")
+	}
+	for i := range left {
+		if !proto.Equal(left[i].GetType(), right[i].GetType()) {
+			return errors.New("result row type differs from the first measured round")
+		}
+	}
+	a, err := profileRowKeys(reference.result.Rows)
+	if err != nil {
+		return err
+	}
+	b, err := profileRowKeys(got.result.Rows)
+	if err != nil {
+		return err
+	}
+	slices.Sort(a)
+	slices.Sort(b)
+	if !slices.Equal(a, b) {
+		return fmt.Errorf("result row multiset differs from the first measured round (%d rows, now %d)", len(a), len(b))
+	}
+	return nil
+}
+
+// captureReadProfile executes execution when set, and sql otherwise. The
+// capture keeps sql as its identity; validateProfile then requires Spanner's
+// query_text to equal the executed text.
+func captureReadProfile(ctx context.Context, tx *spanner.ReadOnlyTransaction, pair preparedProfilePair, sql, execution string) (*loadedProfile, error) {
+	executed := sql
+	if execution != "" {
+		executed = execution
+	}
 	mode := spannerpb.ExecuteSqlRequest_PROFILE
-	iter := tx.QueryWithOptions(ctx, spanner.Statement{SQL: sql, Params: pair.params}, spanner.QueryOptions{Mode: &mode})
+	iter := tx.QueryWithOptions(ctx, spanner.Statement{SQL: executed, Params: pair.params}, spanner.QueryOptions{Mode: &mode})
 	defer iter.Stop()
 	var rows []*structpb.ListValue
 	for {
@@ -160,7 +291,7 @@ func captureReadProfile(ctx context.Context, tx *spanner.ReadOnlyTransaction, pa
 	}
 	return validateProfile(&loadedProfile{
 		capture: profileCapture{
-			Version: "v1alpha1", CaseID: pair.CaseID, SQL: sql, Mode: "PROFILE",
+			Version: "v1alpha1", CaseID: pair.CaseID, SQL: sql, ExecutionSQL: execution, Mode: "PROFILE",
 			Complete: true, Bindings: pair.Bindings,
 		},
 		result: spannerpb.ResultSet{
