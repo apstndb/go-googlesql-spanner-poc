@@ -86,6 +86,8 @@ type profileComparison struct {
 	Samples []profileSample `json:"samples,omitempty"`
 	// SampleSummary condenses Samples; it is present exactly when they are.
 	SampleSummary *profileSampleSummary `json:"sample_summary,omitempty"`
+	// CommitStats is set by --measure-commit-stats for DML comparisons.
+	CommitStats *profileCommitStats `json:"commit_stats,omitempty"`
 }
 
 const profileDMLWarning = "DML profiles match only on the exact affected-row count under the same bindings; " +
@@ -124,9 +126,12 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	baseline := fs.String("baseline", "", "baseline PROFILE capture JSON")
 	candidate := fs.String("candidate", "", "candidate PROFILE capture JSON")
 	batch := fs.String("batch", "", "JSON manifest of PROFILE capture pairs")
-	capture := fs.String("capture", "", "JSON workload of read-only PROFILE query pairs")
+	capture := fs.String("capture", "", "JSON workload of PROFILE statement pairs (DML requires --fixture)")
 	database := fs.String("database", "", "Spanner database resource for --capture")
 	fixture := fs.String("fixture", "", "JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs")
+	baselineDDL := fs.String("baseline-ddl", "", "baseline DDL file for --fixture; with --candidate-ddl, runs baselines and candidates on two databases seeded from the same fixture")
+	candidateDDL := fs.String("candidate-ddl", "", "candidate DDL file for --fixture; requires --baseline-ddl")
+	measureCommitStats := fs.Bool("measure-commit-stats", false, "with --baseline-ddl and --candidate-ddl, commit each UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts")
 	warmup := fs.Int("warmup", 0, "unreported warmup rounds per --capture pair")
 	repeat := fs.Int("repeat", 1, "measured rounds per --capture pair; even rounds run the candidate first")
 	if err := fs.Parse(args); err != nil {
@@ -151,6 +156,9 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	if err := profileFixtureFlagError(*fixture, *database, *capture); err != nil {
 		return err
 	}
+	if err := profileSchemaPairFlagError(*fixture, *baselineDDL, *candidateDDL, *measureCommitStats); err != nil {
+		return err
+	}
 	if *capture != "" {
 		if *baseline != "" || *candidate != "" || *batch != "" {
 			return errors.New("--capture cannot be combined with --batch, --baseline, or --candidate")
@@ -162,9 +170,15 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 		}
 		var report profileBatchComparison
 		var err error
-		if *fixture != "" {
+		switch {
+		case *baselineDDL != "":
+			report, err = captureSchemaPairProfiles(context.Background(), profileSchemaPairOptions{
+				FixturePath: *fixture, WorkloadPath: *capture, BaselineDDL: *baselineDDL, CandidateDDL: *candidateDDL,
+				Schedule: schedule, MeasureCommitStats: *measureCommitStats,
+			}, defaultProfileSeededDeps())
+		case *fixture != "":
 			report, err = captureSeededProfiles(context.Background(), *fixture, *capture, schedule, defaultProfileSeededDeps())
-		} else {
+		default:
 			report, err = captureAndCompareProfiles(*database, *capture, schedule)
 		}
 		if err != nil {

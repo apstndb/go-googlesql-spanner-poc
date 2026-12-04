@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/spanner"
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
@@ -84,7 +85,8 @@ func captureAndCompareProfiles(database, path string, schedule *profileSchedule)
 		return profileBatchComparison{}, err
 	}
 	defer client.Close()
-	return executeProfileWorkload(ctx, client, nil, pairs, schedule, "")
+	target := profileCaptureTarget{client: client}
+	return executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, schedule)
 }
 
 // readProfileWorkload accepts UPDATE and DELETE pairs only when writes is
@@ -179,27 +181,46 @@ func isProfileQuery(stmt ast.Statement) bool {
 	return ok
 }
 
-// executeProfileWorkload captures read pairs in one read-only snapshot and
-// write pairs through writer, each side of each round in its own rolled-back
-// transaction. A non-empty fixtureDigest is recorded on every capture.
-func executeProfileWorkload(ctx context.Context, client *spanner.Client, writer *profileWriter, pairs []preparedProfilePair, schedule *profileSchedule, fixtureDigest string) (profileBatchComparison, error) {
-	tx := client.ReadOnlyTransaction()
-	defer tx.Close()
+// profileCaptureTarget is the database one side of every pair runs against.
+// writer is nil when the target is read-only. A non-empty fixtureDigest is
+// recorded on every capture from the target.
+type profileCaptureTarget struct {
+	client        *spanner.Client
+	writer        *profileWriter
+	fixtureDigest string
+}
+
+// executeProfileWorkload captures baselines on targets[0] and candidates on
+// targets[1]. Read pairs use one read-only snapshot per database, shared when
+// both sides use the same client. Write pairs run each side of each round in
+// its own rolled-back transaction.
+func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget, pairs []preparedProfilePair, schedule *profileSchedule) (profileBatchComparison, error) {
+	var txs [2]*spanner.ReadOnlyTransaction
+	txs[0] = targets[0].client.ReadOnlyTransaction()
+	defer txs[0].Close()
+	shared := targets[0].client == targets[1].client
+	if shared {
+		txs[1] = txs[0]
+	} else {
+		txs[1] = targets[1].client.ReadOnlyTransaction()
+		defer txs[1].Close()
+	}
 	report := profileBatchComparison{
 		Version: "v1alpha1", Schedule: schedule, Comparisons: make([]profileComparison, 0, len(pairs)),
 	}
 	reads := false
 	for i, pair := range pairs {
-		capture := func(sql, execution string) (*loadedProfile, error) {
+		capture := func(side int, sql, execution string) (*loadedProfile, error) {
+			target := targets[side]
 			if pair.dml != "" {
-				if writer == nil {
+				if target.writer == nil {
 					return nil, errors.New("write capture requires --fixture")
 				}
-				return writer.capture(ctx, pair, sql, execution, fixtureDigest)
+				return target.writer.capture(ctx, pair, sql, execution, target.fixtureDigest)
 			}
-			profile, err := captureReadProfile(ctx, tx, pair, sql, execution)
+			profile, err := captureReadProfile(ctx, txs[side], pair, sql, execution)
 			if err == nil {
-				profile.capture.FixtureSHA256 = fixtureDigest
+				profile.capture.FixtureSHA256 = target.fixtureDigest
 			}
 			return profile, err
 		}
@@ -210,10 +231,19 @@ func executeProfileWorkload(ctx context.Context, client *spanner.Client, writer 
 		}
 		report.Comparisons = append(report.Comparisons, comparison)
 	}
-	if reads {
+	if !reads {
+		return report, nil
+	}
+	var timestamps [2]*time.Time
+	for side, tx := range txs {
 		if timestamp, err := tx.Timestamp(); err == nil {
-			report.ReadTimestamp = &timestamp
+			timestamps[side] = &timestamp
 		}
+	}
+	if shared {
+		report.ReadTimestamp = timestamps[0]
+	} else {
+		report.ReadTimestamps = &profileSideTimestamps{Baseline: timestamps[0], Candidate: timestamps[1]}
 	}
 	return report, nil
 }
@@ -223,20 +253,23 @@ func executeProfileWorkload(ctx context.Context, client *spanner.Client, writer 
 // included, must compare equal within the pair, and every measured round must
 // return the same typed row multiset and affected-row count as the first
 // measured round.
-func captureProfilePair(capture func(sql, execution string) (*loadedProfile, error), label string, pair preparedProfilePair, schedule *profileSchedule) (profileComparison, error) {
+// capture receives the side, 0 for baseline and 1 for candidate, so that
+// identical SQL on both sides still runs against each side's own target.
+func captureProfilePair(capture func(side int, sql, execution string) (*loadedProfile, error), label string, pair preparedProfilePair, schedule *profileSchedule) (profileComparison, error) {
 	// round prefixes its errors with name, e.g. "PROFILE workload pair 1 round 2".
 	round := func(name string, candidateFirst bool) (profileComparison, *loadedProfile, error) {
 		sides := []struct {
+			index                int
 			name, sql, execution string
 			out                  **loadedProfile
-		}{{"baseline", pair.Baseline, pair.BaselineExecution, nil}, {"candidate", pair.Candidate, pair.CandidateExecution, nil}}
+		}{{0, "baseline", pair.Baseline, pair.BaselineExecution, nil}, {1, "candidate", pair.Candidate, pair.CandidateExecution, nil}}
 		var baseline, candidate *loadedProfile
 		sides[0].out, sides[1].out = &baseline, &candidate
 		if candidateFirst {
 			sides[0], sides[1] = sides[1], sides[0]
 		}
 		for _, side := range sides {
-			profile, err := capture(side.sql, side.execution)
+			profile, err := capture(side.index, side.sql, side.execution)
 			if err != nil {
 				return profileComparison{}, nil, fmt.Errorf("%s %s: %w", name, side.name, err)
 			}

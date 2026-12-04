@@ -979,16 +979,22 @@ Current `profile-compare --help` output:
 Usage of spanner-query-gen profile-compare:
   -baseline string
         baseline PROFILE capture JSON
+  -baseline-ddl string
+        baseline DDL file for --fixture; with --candidate-ddl, runs baselines and candidates on two databases seeded from the same fixture
   -batch string
         JSON manifest of PROFILE capture pairs
   -candidate string
         candidate PROFILE capture JSON
+  -candidate-ddl string
+        candidate DDL file for --fixture; requires --baseline-ddl
   -capture string
-        JSON workload of read-only PROFILE query pairs
+        JSON workload of PROFILE statement pairs (DML requires --fixture)
   -database string
         Spanner database resource for --capture
   -fixture string
         JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs
+  -measure-commit-stats
+        with --baseline-ddl and --candidate-ddl, commit each UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts
   -repeat int
         measured rounds per --capture pair; even rounds run the candidate first (default 1)
   -warmup int
@@ -1198,6 +1204,86 @@ check. The command emits a report after successful setup, matching
 results, and successful rollback, seed verification, and cleanup. For
 application-owned transaction boundaries and prewrite reads, see
 [Plan-report investigations](#plan-report-investigations).
+
+### Compare a seeded workload across two DDL schemas
+
+Use `--baseline-ddl` and `--candidate-ddl` with `--capture` and `--fixture` to
+compare the same workload and seed data across two schemas on one cold-started
+pinned Omni runtime.
+
+```sh
+spanner-query-gen profile-compare --capture workload.json \
+  --fixture seed.json --baseline-ddl baseline.sql --candidate-ddl candidate.sql \
+  --warmup 1 --repeat 4 --measure-commit-stats
+```
+
+For example, `baseline.sql` can declare the base table while `candidate.sql`
+declares the same table plus one secondary index.
+
+```sql
+-- baseline.sql
+CREATE TABLE Samples (Id INT64 NOT NULL, Seq INT64 NOT NULL, Payload STRING(MAX) DEFAULT ('original')) PRIMARY KEY (Id);
+```
+
+```sql
+-- candidate.sql
+CREATE TABLE Samples (Id INT64 NOT NULL, Seq INT64 NOT NULL, Payload STRING(MAX) DEFAULT ('original')) PRIMARY KEY (Id);
+CREATE INDEX SamplesBySeq ON Samples(Seq);
+```
+
+The shared `seed.json` keeps `version: "v1alpha1"`, `seed`, and a required
+deterministic `seed_check`, omitting `ddl` or supplying `"ddl": []`. The two
+SQL files provide the schemas.
+
+```json
+{
+  "version": "v1alpha1",
+  "seed": [
+    "INSERT INTO Samples (Id, Seq) SELECT n, n FROM UNNEST(GENERATE_ARRAY(1, 1000)) AS n"
+  ],
+  "seed_check": {"sql": "SELECT Id, Seq, Payload FROM Samples"}
+}
+```
+
+#### Flag and isolation rules
+
+`--baseline-ddl` and `--candidate-ddl` must be passed together, require `--capture` and `--fixture`, and are mutually exclusive with `--database` (and are rejected when `SPANNER_EMULATOR_HOST` is set). Each schema is applied to its own invocation-owned random database in the same Omni container. `seed_check` verifies that its projected row count and row digest match across both databases before `PROFILE` and remain unchanged per database after the interleaved `PROFILE` rounds (within `seed_check`'s projection). Cleanup is attempted on setup, rollback, seed-check, or probe failure, and report emission requires successful cleanup.
+
+#### Opt-in commit mutation probe (`--measure-commit-stats`)
+
+Pass `--measure-commit-stats` in two-DDL mode to run **one committed
+transaction per DML case per side**, independent of `--warmup` and `--repeat`,
+on freshly initialized owned databases. Each probe requires identical effective
+DML SQL on both sides (for example, `UPDATE Samples SET Seq = Seq + 1000 WHERE
+Id = @key`), verifies the fresh seed digest and affected-row count against the
+`PROFILE` outcome, and commits with `ReturnCommitStats`, populating
+`comparisons[].commit_stats` with `mutation_count` and
+`candidate_minus_baseline`. If either side omits commit statistics, its count
+and the difference are `null`.
+
+#### Counter and measurement units
+
+Rollback `PROFILE` counters (`rows_scanned`, `cpu_time`, `elapsed_time`, and
+affected rows) and `comparisons[].commit_stats` measure distinct things in
+different units. `PROFILE` records statement execution and scan work before
+rollback. `CommitStats` reports the total mutation count of each transaction.
+When the added index is the sole schema change, `candidate_minus_baseline`
+shows the change in write volume in mutation units.
+
+#### Observed Omni example
+
+On Omni `2026.r4-lts.3` with requested optimizer `9`, `1000` seed rows, `1`
+warmup round, and `4` measured rounds, the table below shows results for a
+table with no secondary index, an index on `Seq`, and an index on `Seq` with
+`STORING (Payload)`. Each DML case affected one row and had a `rows_scanned`
+median of one across all three schemas.
+
+| Case | Metric (unit) | No index | Plain index | `STORING (Payload)` |
+| --- | --- | --- | --- | --- |
+| `read-by-seq` | `rows_scanned` median (rows) | `1000` | `2` | `1` |
+| `update-index-key` | `mutation_count` (mutation units) | `2` | `4` | `5` |
+| `update-payload` | `mutation_count` (mutation units) | `2` | `2` | `4` |
+| `delete-returning` | `mutation_count` (mutation units) | `1` | `2` | `2` |
 
 ## Closed SQL choices
 
