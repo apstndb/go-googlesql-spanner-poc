@@ -203,4 +203,23 @@ queries:
 			}
 		})
 	}
+
+	for _, expanded := range querygen.ExpandPlanReportQueries(plan.Queries) {
+		target, _ := initialReportQuery(expanded, config.Queries[0])
+		t.Run(target.TargetID, func(t *testing.T) {
+			manifest := fmt.Sprintf(`{"version":"v1alpha1","origins":[
+				{"target_id":"query/List","template_sha256":%q,"source":"app/template.go","fidelity":"enumerated"},
+				{"target_id":%q,"sql_sha256":%q,"source":"app/variant.go","fidelity":"verbatim"}
+			]}`, digest, target.TargetID, target.SQLSHA256)
+			writeTestFile(t, filepath.Join(dir, "manifest.json"), manifest)
+			_, err := readExtractionManifest(dir, "manifest.json", config, plan)
+			if target.TargetID == "query/List" {
+				if err == nil || !strings.Contains(err.Error(), "duplicate extraction target") {
+					t.Fatalf("expected duplicate origin for the canonical ID, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("expected the template and distinct variant to coexist: %v", err)
+			}
+		})
+	}
 }

@@ -478,8 +478,10 @@ For an optional SQL family, an extractor can instead record one origin with
 `target_id: query/<Name>` and `template_sha256`. Hash the decoded inline
 `sql` value as UTF-8, including marker text and any trailing newline, before
 variant expansion. That entry describes the template. Use `sql_sha256` with
-a concrete report target when attesting to exact expanded SQL. A variant can
-have its own origin alongside the template entry.
+a concrete report target when attesting to exact expanded SQL. Each target ID
+accepts one origin. The canonical variant uses the same `query/<Name>` ID as
+the template. Variants with a distinct ID can have their own exact origins
+alongside the template entry.
 
 Use `verbatim`, `enumerated`, or `substituted` for fidelity. A substitution requires a reason. Source names are logical relative paths. Lines are 1-based and inclusive and may include surrounding non-SQL code. Omit `lines` to identify the whole source. A gap can be reported without any SQL target. The command verifies the target and SQL digest, records the manifest digest, and never opens the declared source paths. A passing plan contract applies to the concrete SQL submitted. Fidelity and gaps remain caller attestations; a missing entry provides no coverage information. Existing target counts and contract evaluations retain their meanings.
 

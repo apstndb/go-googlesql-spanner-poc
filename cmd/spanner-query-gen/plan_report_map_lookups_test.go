@@ -10,6 +10,11 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
+// mapLookupTargets describe mapLookupDDL (plan_report_map_lookups_omni_test.go).
+// The omni_map_* and omni_invariant_* fixtures are raw PLAN captures from Spanner
+// Omni 2026.r4-lts.3 (linux/arm64 digest
+// sha256:e1ee15b1b1f9e2f32ce9b9935998ce96f584ef60d3abe550d67dbc2a5eca521b),
+// optimizer 9, written by TestIntegrationPlanReportMapLookupsOnOmni.
 var mapLookupTargets = []plancontract.ScanTarget{
 	{Name: "Logs", Kind: "table", BaseTable: "Logs", KeyColumns: []string{"Shard", "Id"}},
 	{Name: "LogsByNote", Kind: "secondary_index", BaseTable: "Logs", KeyColumns: []string{"Note"}},

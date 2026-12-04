@@ -139,11 +139,7 @@ func readExtractionManifest(baseDir, file string, config querygen.QueryCodegenCo
 			templateDigests[planReportTargetID(q.Name, q.ReportScope)] = planReportDigest(configQuery.SQL)
 		}
 	}
-	type originKey struct {
-		target   string
-		template bool
-	}
-	seen := map[originKey]bool{}
+	seen := map[string]bool{}
 	for _, o := range m.Origins {
 		if err := o.validate(); err != nil {
 			return nil, err
@@ -152,11 +148,10 @@ func readExtractionManifest(baseDir, file string, config querygen.QueryCodegenCo
 		if isTemplate == (o.SQLSHA256 != "") {
 			return nil, fmt.Errorf("extraction target %q requires exactly one of sql_sha256 and template_sha256", o.TargetID)
 		}
-		key := originKey{target: o.TargetID, template: isTemplate}
-		if seen[key] {
+		if seen[o.TargetID] {
 			return nil, fmt.Errorf("duplicate extraction target %q", o.TargetID)
 		}
-		seen[key] = true
+		seen[o.TargetID] = true
 		if isTemplate {
 			if templateDigests[o.TargetID] != o.TemplateSHA256 {
 				return nil, fmt.Errorf("extraction target or template digest does not match: %q", o.TargetID)
