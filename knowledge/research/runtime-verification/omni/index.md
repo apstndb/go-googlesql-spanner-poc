@@ -63,6 +63,8 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-03 JST, r4 LTS.3 (linux/arm64) | First coverage | The Go client failed to decode the three unnamed results. Their aliased controls returned 1, 1 and 2 rows. All six queries produced plans. | [Unnamed result fields](../unnamed-generated-reads-20261203.md) |
 | 2026-12-04 JST, r4 LTS.3 linux/arm64 | Follow-up | The seeded layout comparison measured 1000 / 2 / 1 scanned rows for SELECT. Separate single-statement commits measured the maintenance cost of regular and covering indexes. The managed replay matched both metrics. | [Index layout comparison](../managed-profile-schema-20261204.md) |
 | 2026-12-06 JST, r4 LTS.3 linux/arm64 | First coverage | 26 profiles distinguished index direction from projection coverage. 81 controlled commits isolated index-key contention and tested a bounded predicate. Two query-statistics buckets grouped tagged SQL with different representative texts. | [ORDER BY LIMIT replay](../omni-order-limit-replay-20261206.md) |
+| 2026-12-06 JST, r4 LTS.3 linux/arm64 | Follow-up | Matched managed across 98 query-statistics fingerprint rows, including direct replay of rewritten SQL and request-tag controls. | [Fingerprint follow-up](../managed-order-limit-20261206.md#fingerprint-input-after-automatic-parameterization) |
+| 2026-12-06–07 JST, r4 LTS.3 linux/arm64 | Follow-up | Confirmed generated parameter names and collision suffixes, with PROTO and ARRAY SQL rewrites matched across engines. | [Automatic parameterization](../managed-order-limit-20261206.md#automatic-parameter-names-by-type) |
 
 ## Publication and source context
 

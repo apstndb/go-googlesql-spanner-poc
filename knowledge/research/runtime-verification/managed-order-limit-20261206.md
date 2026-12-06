@@ -8,6 +8,15 @@ sources:
   - id: managed-capture
     resource: evidence/managed-order-limit-20261206/observations.json
     title: Paired SQL, operator counters, transaction outcomes, and mirror checks
+  - id: fingerprint-comparison
+    resource: evidence/query-fingerprint-20261206/comparison.tsv
+    title: Managed and Omni query-statistics fingerprint comparison
+  - id: fingerprint-fixture
+    resource: evidence/query-fingerprint-20261206/fixture.json
+    title: Fingerprint replay SQL, bindings, and parameter nodes
+  - id: auto-parameter-types
+    resource: evidence/auto-parameter-types-20261207/observations.json
+    title: Paired type, collision, PROTO, and array auto-parameter observations
   - id: omni-baseline
     resource: omni-order-limit-replay-20261206.md
     title: Pinned Omni baseline from PR 161
@@ -110,6 +119,192 @@ hashed offline to `6106788227346200798`. Query statistics recorded
 on raw `REQUEST_TAG` or `TEXT` in this fixture, while leaving hashing
 after internal transformation and other algorithms open.
 [GoogleSQL hash functions](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/hash_functions)
+
+### Fingerprint input after automatic parameterization
+
+A separate read-only follow-up ran 574 successful normal queries per
+engine against managed GoogleSQL and the same Omni `2026.r4-lts.3`
+image. A further 48 `PROFILE` queries per engine verified parameter
+nodes at optimizer v9 in a separate minute from the statistics cohorts.
+The [paired statistics](evidence/query-fingerprint-20261206/comparison.tsv)
+match across all 98 bucket rows, keyed by the tagged request string or
+the untagged `TEXT`. `EXECUTION_COUNT` could exceed or fall below the
+number of successful client calls. For fingerprint
+`8140401390859743965`, the first direct bucket reported 48 on managed
+and 45 on Omni for 15 calls per engine. The second bucket
+reported 5 on both for 10 calls per engine. The cause remains open. The
+[fixture](evidence/query-fingerprint-20261206/fixture.json) retains the
+exact transmitted SQL, bindings, call counts, bucket cohorts, and
+parameter nodes, and tagged rows could show different representative
+SQL.
+
+| Change | Observed fingerprint behavior on both engines |
+| --- | --- |
+| Internal whitespace or keyword case | Distinct for `ON`, `OFF`, `AUTO`, and an omitted hint. |
+| Literal value only | One fingerprint with `ON`. Distinct with `OFF`, `AUTO`, and an omitted hint for these queries. |
+| Bound value of the same explicit parameter | One fingerprint. Replacing `@v` with `@w` produced a different one. |
+| Same request tag across SQL and hint variants | One fingerprint. Changing only the case of the tag for identical SQL produced another. |
+
+The `ON` plans replaced projection, array, and predicate literals with
+generated parameters. Leading and trailing spaces, SQL comments, and
+spacing after the hint survived in the statistical text. `AUTO` and the
+omitted hint left the literals in place in these fixtures, and adding
+an explicit `AUTO` or `OFF` hint to an otherwise identical query
+produced a distinct fingerprint.
+
+For an untagged replay, submit each line below as a separate statement
+through a client API while preserving the SQL bytes. Run the first three
+in one minute and the last two in the next minute. Send the fourth
+statement with `_auto_p0_int64_` bound in separate calls to `31` and
+`37`, and bind `v` to `31` in the fifth, using `INT64` values for all
+three bindings.
+
+```sql
+@{AUTO_PARAMETER='ON'} SELECT 31 AS fpx_1206_b_direct
+@{AUTO_PARAMETER='ON'} SELECT 37 AS fpx_1206_b_direct
+@{AUTO_PARAMETER='ON'} SELECT 0x1f AS fpx_1206_b_direct
+@{AUTO_PARAMETER='ON'} SELECT @_auto_p0_int64_ AS fpx_1206_b_direct
+@{AUTO_PARAMETER='ON'} SELECT @v AS fpx_1206_b_direct
+```
+
+The first three statements shared the same fingerprint after rewriting
+to the fourth statement. Explicitly sending the fourth produced the
+same `8140401390859743965` fingerprint in the second bucket. The fifth
+statement yielded `-5333419147716389796`. This supports the
+auto-parameterized SQL text as the untagged fingerprint input for these
+queries, without identifying the hash function.
+
+Read the completed minute buckets with the query below, binding
+`@marker` as the string `fpx_1206_b_direct` and `@since` and `@until`
+as bracketing timestamps. The fixture retains the full-capture
+statistics query and its tag controls.
+
+```sql
+SELECT INTERVAL_END, REQUEST_TAG, TEXT_FINGERPRINT, TEXT, EXECUTION_COUNT
+FROM SPANNER_SYS.QUERY_STATS_TOP_MINUTE
+WHERE INTERVAL_END > @since AND INTERVAL_END <= @until
+  AND STRPOS(TEXT, @marker) > 0
+ORDER BY INTERVAL_END, TEXT_FINGERPRINT
+```
+
+A separate `PROFILE` control mixed an explicit generated-looking name
+bound to `73` with a literal. Both engines returned `73, 31` and
+allocated `@_auto_p0_int64_0_` for the literal, and an uppercase
+explicit name produced the same collision avoidance. With `OFF`, the
+explicit name still worked and `31` remained a constant. This shows the
+spelling is usable in these cases, while treating the generated spelling
+as an observation of these runtimes.
+[Named query parameters](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/lexical#named_query_parameters)
+
+```sql
+@{AUTO_PARAMETER='ON'} SELECT @_auto_p0_int64_ AS supplied, 31 AS literal
+```
+
+### Automatic parameter names by type
+
+A December 6–7 JST follow-up ran read-only GoogleSQL queries on managed
+Spanner and Omni `2026.r4-lts.3` on `linux/arm64`. The
+[type matrix](evidence/auto-parameter-types-20261207/type-matrix.tsv)
+contains 286 paired `PROFILE` cases with matching status, result types,
+and parameter names. The 37 custom-bundle cases in that matrix ran on
+Omni. Both engines ran the subsequent built-in PROTO controls.
+
+| Scope | Observed type names in generated parameters |
+| --- | --- |
+| Both engines | `bool`, `bytes`, `date`, `float32`, `float64`, `int64`, `interval`, `json`, `numeric`, `string`, `timestamp`, `uuid`, `array`, `struct`, `proto` |
+| Omni with a custom bundle | `enum` |
+
+A generated name such as `@_auto_p0_int64_` reflects the
+parameterized expression. For example, `INTERVAL 3 DAY` replaces the
+integer `3`, a range-style interval literal uses `interval`, and
+`PARSE_JSON('…')` replaces its string argument. A folded literal array
+uses `array` regardless of its element type. For
+`ARRAY<INTERVAL>[INTERVAL 3 DAY, INTERVAL 4 DAY]`, two `int64` parameters
+represent the individual magnitudes. A `STRUCT` literal used through field access produced
+`struct`. No generated parameter name was observed in `PROFILE` for the
+tested typed `NULL` values. The graph controls
+without `LIMIT` produced no auto names for graph elements or paths.
+Returning `TOKENLIST` directly was rejected (`InvalidArgument`). The
+successful `DEBUG_TOKENLIST`-wrapped queries kept their string
+literal and produced no generated parameters.
+
+The [13 collision controls](evidence/auto-parameter-types-20261207/observations.json)
+matched on both engines. With the base spelling occupied, the generator
+picked the lowest available suffix `0_`, `1_`, `2_`, and so on, through
+`10_` when `0_` to `9_` were all occupied, and reused a gap at `1_` even
+with `2_` occupied. Case variants took the same slot. Repeating an
+explicit parameter reference used one name. Separate literal positions
+received separate candidates. This naming pattern is an
+observation from these runtimes.
+
+```sql
+-- Bind the two explicit names to INT64 values 73 and 74.
+-- Before
+@{AUTO_PARAMETER='ON'} SELECT @_auto_p0_int64_, @_auto_p0_int64_0_, 31;
+-- PROFILE also reports this generated parameter for the final literal.
+-- @_auto_p0_int64_1_
+```
+
+#### PROTO and ARRAY before and after rewriting
+
+The built-in `google.protobuf.Timestamp` worked in both test databases
+without adding a PROTO bundle. The 32 PROTO and 20 array `PROFILE` cases
+matched in status, types, parameter names, and returned values. A
+separate replay captured 14 PROTO and six array rewrites from
+`QUERY_STATS_TOP_MINUTE.TEXT`, with matching text and fingerprint in
+both environments. The SQL files below remove only the capture marker
+and use semicolons as display delimiters.
+
+- [PROTO before and after](evidence/auto-parameter-types-20261207/proto-before-after.sql)
+  includes both `NEW` forms, `SELECT AS` in a subquery, inferred
+  construction, explicit casts, and the collision control.
+- [ARRAY before and after](evidence/auto-parameter-types-20261207/array-before-after.sql)
+  includes literal coercion, element casts, empty and `NULL` arrays, and
+  the rejected bulk casts.
+
+With an explicit cast from proto text or wire bytes, the input was
+parameterized as `string` or `bytes`. With an already typed context
+using `COALESCE`, either literal was coerced to a `PROTO` parameter.
+The replay also supplied the first spelling explicitly and observed
+`@_auto_p0_proto_0_` for the generated parameter.
+
+```sql
+-- Before
+@{AUTO_PARAMETER='ON'} SELECT CAST('seconds: 31' AS `google.protobuf.Timestamp`) AS p;
+-- After
+-- @{AUTO_PARAMETER='ON'} SELECT CAST(@_auto_p0_string_ AS `google.protobuf.Timestamp`) AS p;
+
+-- Before
+@{AUTO_PARAMETER='ON'} SELECT COALESCE(CAST(NULL AS `google.protobuf.Timestamp`), 'seconds: 31') AS p;
+-- After
+-- @{AUTO_PARAMETER='ON'} SELECT COALESCE(CAST(NULL AS `google.protobuf.Timestamp`), @_auto_p0_proto_) AS p;
+```
+
+Bulk casts from `ARRAY<STRING>` and `ARRAY<BYTES>` to `ARRAY<PROTO>`
+returned `InvalidArgument`, including the tested `SAFE_CAST` from
+`ARRAY<STRING>`. The typed array constructor coerced each literal and
+allowed one parameter for the whole array. Individual explicit casts
+parameterized their input literals separately.
+
+```sql
+-- Before
+@{AUTO_PARAMETER='ON'} SELECT ARRAY<`google.protobuf.Timestamp`>['seconds: 31', 'seconds: 37'] AS probe_value;
+-- After
+-- @{AUTO_PARAMETER='ON'} SELECT @_auto_p0_array_ AS probe_value;
+
+-- Before
+@{AUTO_PARAMETER='ON'} SELECT [CAST('seconds: 31' AS `google.protobuf.Timestamp`), CAST('seconds: 37' AS `google.protobuf.Timestamp`)] AS probe_value;
+-- After
+-- @{AUTO_PARAMETER='ON'} SELECT [CAST(@_auto_p0_string_ AS `google.protobuf.Timestamp`), CAST(@_auto_p1_string_ AS `google.protobuf.Timestamp`)] AS probe_value;
+```
+
+A same-type cast and `CAST([] AS ARRAY<…>)` also produced one array
+parameter. `CAST(NULL AS ARRAY<…>)` kept the typed `NULL` expression. The [observations](evidence/auto-parameter-types-20261207/observations.json)
+retain wire values, bindings, and the Omni-only `User` and nested
+`Order` controls. `SELECT AS typename` succeeded in a subquery. The
+top-level value table returned `Unimplemented` in the probe.
+[PROTO constructors](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/data-types#constructing_a_proto)
+and [array cast rules](https://docs.cloud.google.com/spanner/docs/reference/standard-sql/conversion_functions#cast_as_array).
 
 ## Documentation mirror checks
 
