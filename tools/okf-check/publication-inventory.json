@@ -469,6 +469,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/omni-order-limit-replay-20261206",
+      "path": "knowledge/research/runtime-verification/omni-order-limit-replay-20261206.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/omni-r6-integration-20261202",
       "path": "knowledge/research/runtime-verification/omni-r6-integration-20261202.md",
       "parent_entry_id": "research/runtime-verification/index",

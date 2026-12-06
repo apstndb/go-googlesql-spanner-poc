@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| Omni r4 LTS.3, 2026-12-06 JST | [ORDER BY LIMIT, commit contention, and request tags](omni-order-limit-replay-20261206.md). The descending index reduced scan work. Predicate-bound controls isolated concurrent key-change waits, and query statistics grouped two statements under one tag. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-04 JST | [PROFILE and CommitStats across index layouts](managed-profile-schema-20261204.md). The three layouts match across engines in read scan counts and single-statement mutation counts. |
 | Managed GoogleSQL, 2026-12-04 JST | [Singers mutation estimates](singers-mutation-count-managed-20261204.md). Four commits match the skill example's bounds and estimates with old-row facts. |
 | Managed GoogleSQL, Omni r4 LTS.3 and Emulator 1.5.59, 2026-12-03 JST | [Unnamed result fields in generated Go reads](unnamed-generated-reads-20261203.md). Aliased and positional controls for three generated readers, plus 18 nested result-shape queries. |
