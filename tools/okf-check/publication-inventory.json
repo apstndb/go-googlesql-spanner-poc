@@ -313,6 +313,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/managed-order-limit-20261206",
+      "path": "knowledge/research/runtime-verification/managed-order-limit-20261206.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/managed-placements-and-omni-privileges-20261124",
       "path": "knowledge/research/runtime-verification/managed-placements-and-omni-privileges-20261124.md",
       "parent_entry_id": "research/runtime-verification/index",

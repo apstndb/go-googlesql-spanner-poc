@@ -24,6 +24,8 @@ query-statistics grouping check. The [observations](evidence/omni-order-limit-re
 record the image digest, exact SQL, settings, and case-level results.
 Managed Spanner and Emulator behavior remain unmeasured here.
 
+The [managed replay](managed-order-limit-20261206.md) records the later cross-engine comparison.
+
 ## Scan work and sort placement
 
 A three-row `Songs` fixture with primary key `(SingerId, AlbumId, TrackId)`

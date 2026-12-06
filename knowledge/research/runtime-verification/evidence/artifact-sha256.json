@@ -2821,6 +2821,12 @@
     "managed-profile-schema-20261204/probe.go.txt": "f68d15711bfe89c5b70651a67b07ffe1b803c8d83818eb6b53c92a7b5bd22e84",
     "omni-order-limit-replay-20261206/locks.go.txt": "4fcdceacb7a6035e45a2b2123cff38918d2c585be4e51f6623e0e9ceae0cdd71",
     "omni-order-limit-replay-20261206/observations.json": "a5776e54cd1caeeee7a2ac306b024519ca714fd4cce566a25e0573f14ead4304",
-    "omni-order-limit-replay-20261206/profiles.go.txt": "61be4abb80818e5662bd005b4b7e2dd6b0b06b4ed08b47079e573363a23eac6a"
+    "omni-order-limit-replay-20261206/profiles.go.txt": "61be4abb80818e5662bd005b4b7e2dd6b0b06b4ed08b47079e573363a23eac6a",
+    "managed-order-limit-20261206/locks.go.txt": "6a288c86fc1a699810a6415a174d9e20ae0e83aeb76b144e22f516d4634988c2",
+    "managed-order-limit-20261206/mirror-probe.go.txt": "0dc7db54c781169969bbd10cafdfa6230f2907edab5abec82bf0da4493761497",
+    "managed-order-limit-20261206/observations.json": "4fa8a84fabb0b32ff9605c72f47cf759e4ea49e8729c95d2eede75c31635372e",
+    "managed-order-limit-20261206/profiles.go.txt": "f3d529a1bbf965a10130d76c1fbfcf1b7a745f99e1885c9bb974959ad9dceb1e",
+    "managed-order-limit-20261206/tagcheck.go.txt": "8ecbcf6fcc90d936a91d00eefc81131ca1154ad714b05c5e13dc7b090d373ffe",
+    "managed-order-limit-20261206/tagscan.go.txt": "3fbac6a88c83702727ce25e443812dc202fd3e1bc514ce5baf4319ba429271b8"
   }
 }
