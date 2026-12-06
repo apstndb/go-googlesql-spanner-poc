@@ -2827,6 +2827,12 @@
     "managed-order-limit-20261206/observations.json": "4fa8a84fabb0b32ff9605c72f47cf759e4ea49e8729c95d2eede75c31635372e",
     "managed-order-limit-20261206/profiles.go.txt": "f3d529a1bbf965a10130d76c1fbfcf1b7a745f99e1885c9bb974959ad9dceb1e",
     "managed-order-limit-20261206/tagcheck.go.txt": "8ecbcf6fcc90d936a91d00eefc81131ca1154ad714b05c5e13dc7b090d373ffe",
-    "managed-order-limit-20261206/tagscan.go.txt": "3fbac6a88c83702727ce25e443812dc202fd3e1bc514ce5baf4319ba429271b8"
+    "managed-order-limit-20261206/tagscan.go.txt": "3fbac6a88c83702727ce25e443812dc202fd3e1bc514ce5baf4319ba429271b8",
+    "query-fingerprint-20261206/comparison.tsv": "35e06e231938d06403557ba616a630670d4c1f52b38e48110ba651e45746ef04",
+    "query-fingerprint-20261206/fixture.json": "cfe5a6a2845df7fc141636387e36283cc7ae67ea973c80b4becd5ec36187611e",
+    "auto-parameter-types-20261207/array-before-after.sql": "afb7e0ff623507daff61cc4463846a992db0695053e0a5f7193ef213f200c440",
+    "auto-parameter-types-20261207/observations.json": "06855af1be10082ce54f9a17950b6529fbe820e98c31f33998bd0b55b34f0e5b",
+    "auto-parameter-types-20261207/proto-before-after.sql": "23f090fc8f16bc503d616a57c66736e5e69e916e10a7b6c8b80cc217b88542af",
+    "auto-parameter-types-20261207/type-matrix.tsv": "ffc30c3528f6d293151c887b0aeb08092eba3c0d4e921ce819a57409822db890"
   }
 }

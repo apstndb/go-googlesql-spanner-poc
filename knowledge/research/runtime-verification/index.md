@@ -22,7 +22,8 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
-| Managed GoogleSQL and Omni r4 LTS.3, 2026-12-06 JST | [Managed ORDER BY LIMIT replay and documentation checks](managed-order-limit-20261206.md). The managed replay matched all 26 profile counts and 81 commit-wait classifications. The note retains variable query-statistics capture counts and SQL probes for the mirror changes. |
+| Managed GoogleSQL and Omni r4 LTS.3, 2026-12-06–07 JST | [Automatic parameter names, collisions, and SQL rewrites](managed-order-limit-20261206.md#automatic-parameter-names-by-type). Includes PROTO and ARRAY before-and-after SQL and the numbered collision controls. |
+| Managed GoogleSQL and Omni r4 LTS.3, 2026-12-06 JST | [Managed ORDER BY LIMIT replay and documentation checks](managed-order-limit-20261206.md). The managed replay matched all 26 profile counts and 81 commit-wait classifications. The note retains variable query-statistics capture counts and SQL probes for the mirror changes. [Fingerprint follow-up](managed-order-limit-20261206.md#fingerprint-input-after-automatic-parameterization) matches 98 statistics rows. |
 | Omni r4 LTS.3, 2026-12-06 JST | [ORDER BY LIMIT, commit contention, and request tags](omni-order-limit-replay-20261206.md). The descending index reduced scan work. Predicate-bound controls isolated concurrent key-change waits, and query statistics grouped two statements under one tag. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-04 JST | [PROFILE and CommitStats across index layouts](managed-profile-schema-20261204.md). The three layouts match across engines in read scan counts and single-statement mutation counts. |
 | Managed GoogleSQL, 2026-12-04 JST | [Singers mutation estimates](singers-mutation-count-managed-20261204.md). Four commits match the skill example's bounds and estimates with old-row facts. |
