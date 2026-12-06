@@ -30,8 +30,9 @@ A three-row `Songs` fixture with primary key `(SingerId, AlbumId, TrackId)`
 and ascending index `SongsBySongName(SongName)` established the baseline.
 Sorting ascending with `LIMIT 1` at optimizer v9 had `Full scan=true`
 and stopped after scanning one row. Reverse `LIMIT 1` at v5 and v9
-scanned all three rows and introduced `Sort Limit`. The indexed `SELECT *` and the descending primary-key query also scanned
-all three rows. The latter used a base-table scan.
+scanned all three rows and introduced `Sort Limit`. The indexed `SELECT *`
+and the descending primary-key query also scanned all three rows, with
+the latter using a base-table scan.
 
 A 1,000-row fixture (`SongName` `0001` to `1000`) added `Duration` and a
 second index on `SongName DESC`. All seven forced-index query shapes ran
@@ -49,19 +50,20 @@ optimizer version.
 | `*`, descending | Descending | 1 | 1 | 2 |
 
 For `SELECT *` on the descending index, v5 places `Sort Limit` in the
-Map side of the back join (`Distributed Cross Apply`). The index scan
-reads one row at every tested optimizer version. These plans
+Map side of the back join (`Distributed Cross Apply`). The index
+scan reads one row at every tested optimizer version. These plans
 show the effect of matching explicit index direction for these shapes.
 [Secondary indexes](https://docs.cloud.google.com/spanner/docs/secondary-indexes)
 
 ## Read-write contention
 
-The probe restored the updated row after each case in the 100-row fixture.
-The reader executed its query inside a held read-write transaction. The
-writer finished DML and called the `Commit` RPC. The reader rolled back
-after the RPC finished or after 550 ms, whichever came first. Each case
-ran three times. The probe verified every commit by reading the updated
-row. The table covers the ascending-index-only layout.
+The probe restored the updated row after each case in the 100-row
+fixture. The reader executed its query inside a held read-write
+transaction. The writer finished DML and called the `Commit` RPC, and
+the reader rolled back after the RPC finished or after 550 ms, whichever
+came first. Each case ran three times, and the probe verified every
+commit by reading the updated row. The table below covers the
+ascending-index-only layout.
 
 | Reader | Writer | Commit still pending before reader release |
 | --- | --- | ---: |
@@ -70,22 +72,22 @@ row. The table covers the ascending-index-only layout.
 | Point read of `Duration` | Update another row | 0/3 |
 | Ascending or descending `LIMIT 1` on the ascending index | Update another row's unindexed `Duration` | 0/3 per order |
 | Ascending `LIMIT 1` | Move a non-returned index key to `0079x`, leaving `0001` first | 3/3 |
+| Ascending `LIMIT 1`, no predicate | Move row 80 from `0080` to `other-row` | 3/3 |
 | Ascending `LIMIT 1`, with `SongName < '0010'` | Move row 80 from `0080` to `other-row` (outside-to-outside) | 0/3 |
 | Same bounded read | Move row 80 from `0080` to `0000` (outside-to-inside) | 3/3 |
 
 A separate layout with both index directions reproduced those controls.
 With the descending index forced, the writer waited in 3/3 contests
-when it changed a non-returned key and left `0100` first. The writer also
-waited in 3/3 contests against the ascending read in `PROFILE` mode.
-That read reported `rows_scanned=1`, and the writer changed the other
-row's key to `other-row`.
+when changing a non-returned key while leaving `0100` first. The writer
+also waited in 3/3 contests against the ascending read in `PROFILE` mode
+(`rows_scanned=1`) when changing the other row's key to `other-row`.
 
 All 81 DML statements affected one row, and all 81 commits succeeded.
-Each pending `Commit` RPC finished after the reader rolled back. The
-writer waited on a key outside the one row returned by the ascending
-scan. Adding the bounded predicate changed which updates waited.
-The probe measured contention and did not inspect physical lock keys
-or lock modes.
+Every commit still pending at 550 ms completed after the reader rolled
+back. The writer waited on a key outside the one row returned by the
+ascending scan, and adding the bounded predicate changed which updates
+waited. The probe measured contention only and did not inspect physical
+lock keys or lock modes.
 
 ## Request-tag grouping
 
@@ -94,9 +96,10 @@ In one `QUERY_STATS_TOP_MINUTE` bucket, `SELECT 900001 AS tagged_a` and
 single row with execution count 2 and fingerprint `-3303096825799758028`.
 The two untagged statements produced separate rows with execution count 1
 each. Polling matched the target tag and exact untagged texts while
-retaining `INTERVAL_END`. The earlier run reported `tagged_b` as the
-representative `TEXT`. The final run reported `tagged_a` with the same
-fingerprint and execution count.
+retaining `INTERVAL_END`. An earlier invocation of a separate probe on
+the same image reported `tagged_b` as the representative `TEXT`. The
+observations record that run's producer and capture hashes. The final
+run reported `tagged_a` with the same fingerprint and execution count.
 [Request tags](https://docs.cloud.google.com/spanner/docs/introspection/troubleshooting-with-tags)
 
 ## Replay
@@ -105,16 +108,19 @@ Use the Go client pinned by spanalyzer at `2a6c5c7` (`v1.96.2`). Copy the
 [PROFILE producer](evidence/omni-order-limit-replay-20261206/profiles.go.txt)
 and [lock producer](evidence/omni-order-limit-replay-20261206/locks.go.txt)
 to separate `.go` files in scratch and run `go run` from the repository
-root with one file argument at a time. Start a disposable container from
-the image digest recorded in the observations with
-`start-single-server --listen-addresses=0.0.0.0`, publish gRPC port
+root with `go.work` active and one file argument at a time. Start a
+disposable container from the image digest recorded in the observations
+with `start-single-server --listen-addresses=0.0.0.0`, publish gRPC port
 `15000` on a loopback host port, and set `OMNI_ENDPOINT` to
 `127.0.0.1:port` for each probe.
 
 Run the PROFILE producer with `PROFILE_ROWS=3` for the three-row fixture
-and unset it for the 1,000-row and query-statistics checks. Run the lock
-producer with `LOCK_DESC_INDEX` unset for the ascending-index-only
-layout and `LOCK_DESC_INDEX=1` for the two-index layout. Each invocation
-creates and seeds its own local fixture database. Use a fresh container
-for another complete replay. The container used for this run was removed
-after the checks.
+and unset it for the 1,000-row and query-statistics checks. For the
+tag-grouping comparison, confirm that both tagged executions and both
+untagged controls land in the same `INTERVAL_END`. If they span minute
+buckets, repeat the probe in a fresh container before comparing counts.
+Run the lock producer with `LOCK_DESC_INDEX` unset for the
+ascending-index-only layout and `LOCK_DESC_INDEX=1` for the two-index
+layout. Each invocation creates and seeds its own local fixture database.
+Use a fresh container for another complete replay. The container used for
+this run was removed after the checks.

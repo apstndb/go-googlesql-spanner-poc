@@ -8,7 +8,10 @@
     "repository_base": "2a6c5c70280bf800ee2e4269cefa153a3b63b541",
     "started_at_utc": "2026-12-06T01:57:28Z",
     "finished_at_utc": "2026-12-06T01:58:01Z",
-    "container_removed": true
+    "container_removed": true,
+    "image_index_sha256": "sha256:952455576a4c52aeafbb3136d43de8778dc35e3e38fa86b58297d3f4a8e2468a",
+    "platform_manifest_sha256": "sha256:e1ee15b1b1f9e2f32ce9b9935998ce96f584ef60d3abe550d67dbc2a5eca521b",
+    "platform_manifest_source": "runtime_targets.json and the index-to-manifest mapping in managed-recheck-20261125/receipt.json"
   },
   "profile": {
     "three_rows": [
@@ -2060,7 +2063,14 @@
         "execution_count": 1,
         "text": "SELECT 900003 AS untagged_a"
       }
-    ]
+    ],
+    "earlier_bucket_source": {
+      "kind": "separate_probe_invocation",
+      "image": "us-docker.pkg.dev/spanner-omni/images/spanner-omni@sha256:952455576a4c52aeafbb3136d43de8778dc35e3e38fa86b58297d3f4a8e2468a",
+      "platform": "linux/arm64",
+      "producer_sha256": "54dc1091a9f33c0fe546fde80617ca4c13b01071b29586c50443002a53311685",
+      "capture_sha256": "b7a5d445081b79edf992e014aa393e6ef1d79e5d9401ef13a66e690fe59b1cf6"
+    }
   },
   "source_capture_sha256": {
     "three.log": "bae0e3b2ef09595ffc1b64f51f98a31f9e54eab74da0a9bcaaf38ccdf3380f51",
