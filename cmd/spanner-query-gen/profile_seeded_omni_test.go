@@ -92,7 +92,7 @@ func TestIntegrationProfileSeededCaptureOnOmni(t *testing.T) {
 	}})
 	schedule := &profileSchedule{Warmup: 1, Repeat: 3, Order: profileAlternatingOrder}
 
-	report, err := captureSeededProfiles(t.Context(), fixture, workload, schedule, deps)
+	report, err := captureSeededProfiles(t.Context(), profileSeededOptions{FixturePath: fixture, WorkloadPath: workload, Schedule: schedule}, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestIntegrationProfileSeededCaptureOnOmni(t *testing.T) {
 	mismatch := write("mismatch.json", map[string]any{"version": "v1alpha1", "pairs": []any{
 		pair("delete-returning", deleteBase, strings.Replace(deleteIndex, "Seq > @bound", "Seq >= @bound", 1), "998"),
 	}})
-	if report, err := captureSeededProfiles(t.Context(), fixture, mismatch, schedule, deps); err == nil || !strings.Contains(err.Error(), "different affected row counts (baseline 2, candidate 3)") || report.Comparisons != nil {
+	if report, err := captureSeededProfiles(t.Context(), profileSeededOptions{FixturePath: fixture, WorkloadPath: mismatch, Schedule: schedule}, deps); err == nil || !strings.Contains(err.Error(), "different affected row counts (baseline 2, candidate 3)") || report.Comparisons != nil {
 		t.Fatalf("mismatch: %v, %+v", err, report)
 	}
 
@@ -147,7 +147,7 @@ func TestIntegrationProfileSeededCaptureOnOmni(t *testing.T) {
 	badSeed := write("bad-seed.json", map[string]any{"version": "v1alpha1", "ddl": ddl, "seed": []string{
 		"INSERT INTO Samples (Id, Seq, Payload) VALUES (1, 1, 'a')", "INSERT INTO Samples (Id, Seq, Payload) VALUES (1, 2, 'b')",
 	}})
-	if _, err := captureSeededProfiles(t.Context(), badSeed, workload, schedule, deps); err == nil || !strings.Contains(err.Error(), "create fixture database") {
+	if _, err := captureSeededProfiles(t.Context(), profileSeededOptions{FixturePath: badSeed, WorkloadPath: workload, Schedule: schedule}, deps); err == nil || !strings.Contains(err.Error(), "create fixture database") {
 		t.Fatalf("bad seed: %v", err)
 	}
 

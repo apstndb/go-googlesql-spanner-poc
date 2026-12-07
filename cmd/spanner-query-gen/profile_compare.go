@@ -88,6 +88,27 @@ type profileComparison struct {
 	SampleSummary *profileSampleSummary `json:"sample_summary,omitempty"`
 	// CommitStats is set by --measure-commit-stats for DML comparisons.
 	CommitStats *profileCommitStats `json:"commit_stats,omitempty"`
+	// CommitStatsSkipReason is set when --commit-stats-policy=eligible did
+	// not probe this DML pair; commit_stats is then encoded as null.
+	CommitStatsSkipReason string `json:"commit_stats_skip_reason,omitempty"`
+}
+
+// profileComparisonFields has profileComparison's fields without its
+// MarshalJSON method.
+type profileComparisonFields profileComparison
+
+// MarshalJSON encodes a skipped commit probe as an explicit null
+// commit_stats; otherwise the field stays omitted when unset.
+func (c profileComparison) MarshalJSON() ([]byte, error) {
+	if c.CommitStatsSkipReason == "" {
+		return json.Marshal(profileComparisonFields(c))
+	}
+	// The outer field is shallower, so it replaces the embedded omitempty
+	// field of the same JSON name.
+	return json.Marshal(struct {
+		profileComparisonFields
+		CommitStats *profileCommitStats `json:"commit_stats"`
+	}{profileComparisonFields: profileComparisonFields(c)})
 }
 
 const profileDMLWarning = "DML profiles match only on the exact affected-row count under the same bindings; " +
@@ -127,11 +148,24 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	candidate := fs.String("candidate", "", "candidate PROFILE capture JSON")
 	batch := fs.String("batch", "", "JSON manifest of PROFILE capture pairs")
 	capture := fs.String("capture", "", "JSON workload of PROFILE statement pairs (DML requires --fixture)")
+	configPath := fs.String("config", "", "with --cases, query code generation config whose registered targets of --catalog form the schema-pair workload")
+	catalog := fs.String("catalog", "", "with --config and --cases, the Spanner catalog whose DDL --baseline-ddl and --candidate-ddl replace")
+	cases := fs.String("cases", "", "JSON cases naming config targets and their explicit typed-parameter values; an alternative to --capture for --baseline-ddl and --candidate-ddl")
 	database := fs.String("database", "", "Spanner database resource for --capture")
 	fixture := fs.String("fixture", "", "JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs")
 	baselineDDL := fs.String("baseline-ddl", "", "baseline DDL file for --fixture; with --candidate-ddl, runs baselines and candidates on two databases seeded from the same fixture")
-	candidateDDL := fs.String("candidate-ddl", "", "candidate DDL file for --fixture; requires --baseline-ddl")
+	var candidateDDLs []string
+	fs.Func("candidate-ddl", "candidate DDL file for --fixture; repeat for multiple schema pairs", func(value string) error {
+		if strings.TrimSpace(value) == "" {
+			return errors.New("candidate DDL path is empty")
+		}
+		candidateDDLs = append(candidateDDLs, value)
+		return nil
+	})
 	measureCommitStats := fs.Bool("measure-commit-stats", false, "with --baseline-ddl and --candidate-ddl, commit each UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts")
+	commitStatsPolicy := fs.String("commit-stats-policy", "", "with --measure-commit-stats: strict (default) requires every UPDATE or DELETE pair to execute the same DML on both sides; eligible skips the commit probe of pairs that do not and reports commit_stats null with a reason")
+	optimizerVersion := fs.String("optimizer-version", "", "with --fixture, optimizer version sent with every PROFILE capture and commit probe; defaults to SPANNER_OPTIMIZER_VERSION, then the runtime default")
+	runtimeTargets := fs.String("runtime-targets", "", "with --fixture, runtime target registry file for the cold-started Omni; default uses pins bundled with this binary")
 	warmup := fs.Int("warmup", 0, "unreported warmup rounds per --capture pair")
 	repeat := fs.Int("repeat", 1, "measured rounds per --capture pair; even rounds run the candidate first")
 	if err := fs.Parse(args); err != nil {
@@ -147,19 +181,30 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	enc.SetIndent("", "  ")
 	scheduled := false
 	fs.Visit(func(f *flag.Flag) { scheduled = scheduled || f.Name == "warmup" || f.Name == "repeat" })
-	if scheduled && *capture == "" {
-		return errors.New("--warmup and --repeat require --capture")
+	if err := profileConfigFlagError(*configPath, *catalog, *cases, *capture, *baselineDDL); err != nil {
+		return err
+	}
+	// The cases are the workload; the checks below treat them like --capture.
+	workload := *capture
+	if *cases != "" {
+		workload = *cases
+	}
+	if scheduled && workload == "" {
+		return errors.New("--warmup and --repeat require --capture or --cases")
 	}
 	if *warmup < 0 || *repeat < 1 {
 		return errors.New("--warmup must be at least 0 and --repeat at least 1")
 	}
-	if err := profileFixtureFlagError(*fixture, *database, *capture); err != nil {
+	if err := profileFixtureFlagError(*fixture, *database, workload); err != nil {
 		return err
 	}
-	if err := profileSchemaPairFlagError(*fixture, *baselineDDL, *candidateDDL, *measureCommitStats); err != nil {
+	if err := profileSchemaPairFlagError(*fixture, *baselineDDL, len(candidateDDLs) != 0, *measureCommitStats, *commitStatsPolicy); err != nil {
 		return err
 	}
-	if *capture != "" {
+	if (*optimizerVersion != "" || *runtimeTargets != "") && *fixture == "" {
+		return errors.New("--optimizer-version and --runtime-targets require --capture and --fixture")
+	}
+	if workload != "" {
 		if *baseline != "" || *candidate != "" || *batch != "" {
 			return errors.New("--capture cannot be combined with --batch, --baseline, or --candidate")
 		}
@@ -170,14 +215,27 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 		}
 		var report profileBatchComparison
 		var err error
+		var optimizer profileOptimizerRequest
+		if *fixture != "" {
+			if optimizer, err = resolveProfileOptimizer(*optimizerVersion, os.Getenv); err != nil {
+				return err
+			}
+		}
 		switch {
 		case *baselineDDL != "":
-			report, err = captureSchemaPairProfiles(context.Background(), profileSchemaPairOptions{
-				FixturePath: *fixture, WorkloadPath: *capture, BaselineDDL: *baselineDDL, CandidateDDL: *candidateDDL,
-				Schedule: schedule, MeasureCommitStats: *measureCommitStats,
-			}, defaultProfileSeededDeps())
+			pairReport, err := captureSchemaProfileComparisons(context.Background(), profileSchemaPairOptions{
+				FixturePath: *fixture, WorkloadPath: *capture, BaselineDDL: *baselineDDL,
+				Schedule: schedule, MeasureCommitStats: *measureCommitStats, CommitStatsPolicy: *commitStatsPolicy,
+				Optimizer: optimizer, RuntimeTargets: *runtimeTargets, Config: profileConfigOptions(*configPath, *catalog, *cases),
+			}, candidateDDLs, defaultProfileSeededDeps())
+			if err != nil {
+				return err
+			}
+			return enc.Encode(pairReport)
 		case *fixture != "":
-			report, err = captureSeededProfiles(context.Background(), *fixture, *capture, schedule, defaultProfileSeededDeps())
+			report, err = captureSeededProfiles(context.Background(), profileSeededOptions{
+				FixturePath: *fixture, WorkloadPath: *capture, Schedule: schedule, Optimizer: optimizer, RuntimeTargets: *runtimeTargets,
+			}, defaultProfileSeededDeps())
 		default:
 			report, err = captureAndCompareProfiles(*database, *capture, schedule)
 		}
@@ -772,4 +830,11 @@ func (p *loadedProfile) metrics() profileMetrics {
 		m.Scans = append(m.Scans, profileScanMetrics{Index: n.Index, Target: meta["scan_target"].GetStringValue(), ScanType: meta["scan_type"].GetStringValue(), ScannedRows: total("scanned_rows"), SeekCount: total("Seek Count")})
 	}
 	return m
+}
+
+func profileConfigOptions(config, catalog, cases string) *profileConfigInput {
+	if cases == "" {
+		return nil
+	}
+	return &profileConfigInput{ConfigPath: config, Catalog: catalog, CasesPath: cases}
 }

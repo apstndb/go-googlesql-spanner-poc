@@ -183,11 +183,15 @@ func isProfileQuery(stmt ast.Statement) bool {
 
 // profileCaptureTarget is the database one side of every pair runs against.
 // writer is nil when the target is read-only. A non-empty fixtureDigest is
-// recorded on every capture from the target.
+// recorded on every capture from the target. queryOptions, when set, is sent
+// with every read capture (the writer carries its own copy), and optimizer
+// collects each capture's reported optimizer version.
 type profileCaptureTarget struct {
 	client        *spanner.Client
 	writer        *profileWriter
 	fixtureDigest string
+	queryOptions  *spannerpb.ExecuteSqlRequest_QueryOptions
+	optimizer     *profileOptimizerObserver
 }
 
 // executeProfileWorkload captures baselines on targets[0] and candidates on
@@ -212,17 +216,26 @@ func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget
 	for i, pair := range pairs {
 		capture := func(side int, sql, execution string) (*loadedProfile, error) {
 			target := targets[side]
+			var profile *loadedProfile
+			var err error
 			if pair.dml != "" {
 				if target.writer == nil {
 					return nil, errors.New("write capture requires --fixture")
 				}
-				return target.writer.capture(ctx, pair, sql, execution, target.fixtureDigest)
+				profile, err = target.writer.capture(ctx, pair, sql, execution, target.fixtureDigest)
+			} else {
+				profile, err = captureReadProfile(ctx, txs[side], pair, sql, execution, target.queryOptions)
+				if err == nil {
+					profile.capture.FixtureSHA256 = target.fixtureDigest
+				}
 			}
-			profile, err := captureReadProfile(ctx, txs[side], pair, sql, execution)
-			if err == nil {
-				profile.capture.FixtureSHA256 = target.fixtureDigest
+			if err != nil {
+				return nil, err
 			}
-			return profile, err
+			if err := target.optimizer.observe(profile); err != nil {
+				return nil, err
+			}
+			return profile, nil
 		}
 		reads = reads || pair.dml == ""
 		comparison, err := captureProfilePair(capture, fmt.Sprintf("PROFILE workload pair %d", i+1), pair, schedule)
@@ -359,14 +372,15 @@ func sameProfileRows(reference, got *loadedProfile) error {
 
 // captureReadProfile executes execution when set, and sql otherwise. The
 // capture keeps sql as its identity; validateProfile then requires Spanner's
-// query_text to equal the executed text.
-func captureReadProfile(ctx context.Context, tx *spanner.ReadOnlyTransaction, pair preparedProfilePair, sql, execution string) (*loadedProfile, error) {
+// query_text to equal the executed text. Non-nil options are sent with the
+// request and take precedence over the client's configured options.
+func captureReadProfile(ctx context.Context, tx *spanner.ReadOnlyTransaction, pair preparedProfilePair, sql, execution string, options *spannerpb.ExecuteSqlRequest_QueryOptions) (*loadedProfile, error) {
 	executed := sql
 	if execution != "" {
 		executed = execution
 	}
 	mode := spannerpb.ExecuteSqlRequest_PROFILE
-	iter := tx.QueryWithOptions(ctx, spanner.Statement{SQL: executed, Params: pair.params}, spanner.QueryOptions{Mode: &mode})
+	iter := tx.QueryWithOptions(ctx, spanner.Statement{SQL: executed, Params: pair.params}, spanner.QueryOptions{Mode: &mode, Options: options})
 	defer iter.Stop()
 	var rows []*structpb.ListValue
 	for {

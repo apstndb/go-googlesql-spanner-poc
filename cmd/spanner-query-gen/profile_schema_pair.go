@@ -53,7 +53,29 @@ type profileSchemaPairOptions struct {
 	BaselineDDL, CandidateDDL string
 	Schedule                  *profileSchedule
 	MeasureCommitStats        bool
+	// CommitStatsPolicy is profileCommitStatsStrict (the default when empty)
+	// or profileCommitStatsEligible.
+	CommitStatsPolicy string
+	Optimizer         profileOptimizerRequest
+	RuntimeTargets    string
+	// Config, when set, replaces WorkloadPath with registered targets and
+	// explicit case values.
+	Config *profileConfigInput
 }
+
+// Commit-stats policies. strict requires every UPDATE or DELETE pair to
+// execute the same DML on both sides. eligible probes only those pairs and
+// reports the others with a null commit_stats and a skip reason; their
+// rolled-back PROFILE captures still run.
+const (
+	profileCommitStatsStrict   = "strict"
+	profileCommitStatsEligible = "eligible"
+)
+
+// profileCommitStatsSkipExecutedDMLDiffers marks a DML pair whose sides
+// execute different statements, so one commit per schema would not measure
+// the same write.
+const profileCommitStatsSkipExecutedDMLDiffers = "executed_dml_differs"
 
 type profileSchemaDDL struct {
 	statements []string
@@ -93,33 +115,53 @@ func profileExecutedSQL(sql, execution string) string {
 	return sql
 }
 
-// captureSchemaPairProfiles runs one workload with baselines on a database
-// built from the baseline DDL and candidates on one built from the candidate
-// DDL, both seeded from the same fixture in one owned Omni runtime. It
-// returns a report only when every capture, both seed checks, every commit
-// probe and every cleanup succeeded.
-func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOptions, deps profileSeededDeps) (report profileBatchComparison, err error) {
+type preparedProfileSchemaPair struct {
+	options       profileSchemaPairOptions
+	fixture       preparedProfileFixture
+	ddls          [2]profileSchemaDDL
+	pairs         []preparedProfilePair
+	configReceipt *profileConfigReceipt
+	skips         []string
+	eligible      int
+}
+
+// prepareProfileSchemaPair validates local inputs before opening a runtime.
+func prepareProfileSchemaPair(opts profileSchemaPairOptions) (preparedProfileSchemaPair, error) {
 	if err := checkNoEmulatorHost(); err != nil {
-		return report, err
+		return preparedProfileSchemaPair{}, err
 	}
 	fixture, err := readProfileFixture(opts.FixturePath, true)
 	if err != nil {
-		return report, err
+		return preparedProfileSchemaPair{}, err
 	}
 	var ddls [2]profileSchemaDDL
 	for side, input := range []struct{ flag, path string }{{"--baseline-ddl", opts.BaselineDDL}, {"--candidate-ddl", opts.CandidateDDL}} {
 		if ddls[side], err = readProfileSchemaDDL(input.flag, input.path); err != nil {
-			return report, err
+			return preparedProfileSchemaPair{}, err
 		}
 	}
-	data, err := os.ReadFile(opts.WorkloadPath)
-	if err != nil {
-		return report, err
+	var pairs []preparedProfilePair
+	var configReceipt *profileConfigReceipt
+	if opts.Config != nil {
+		if pairs, configReceipt, err = profileConfigPairs(*opts.Config, opts.BaselineDDL, opts.CandidateDDL); err != nil {
+			return preparedProfileSchemaPair{}, err
+		}
+	} else {
+		data, err := os.ReadFile(opts.WorkloadPath)
+		if err != nil {
+			return preparedProfileSchemaPair{}, err
+		}
+		if pairs, err = readProfileWorkload(data, true); err != nil {
+			return preparedProfileSchemaPair{}, err
+		}
 	}
-	pairs, err := readProfileWorkload(data, true)
-	if err != nil {
-		return report, err
+	if err := opts.Optimizer.checkHints(pairs); err != nil {
+		return preparedProfileSchemaPair{}, err
 	}
+	// skips holds the commit-stats skip reason of each pair the eligible
+	// policy does not probe.
+	skips := make([]string, len(pairs))
+	eligible := 0
 	if opts.MeasureCommitStats {
 		writes := 0
 		for i, pair := range pairs {
@@ -128,13 +170,38 @@ func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOption
 			}
 			writes++
 			if profileExecutedSQL(pair.Baseline, pair.BaselineExecution) != profileExecutedSQL(pair.Candidate, pair.CandidateExecution) {
-				return report, fmt.Errorf("PROFILE workload pair %d: --measure-commit-stats requires the same executed DML on both sides", i+1)
+				if opts.CommitStatsPolicy != profileCommitStatsEligible {
+					return preparedProfileSchemaPair{}, fmt.Errorf("PROFILE workload pair %d: --measure-commit-stats requires the same executed DML on both sides; "+
+						"use --commit-stats-policy=eligible to skip such pairs", i+1)
+				}
+				skips[i] = profileCommitStatsSkipExecutedDMLDiffers
+				continue
 			}
+			eligible++
 		}
+		// A read-only workload has nothing to measure under either policy.
+		// Under eligible, a workload whose DML pairs all differ still runs:
+		// every DML comparison reports a null commit_stats and its reason.
 		if writes == 0 {
-			return report, errors.New("--measure-commit-stats requires at least one UPDATE or DELETE pair")
+			return preparedProfileSchemaPair{}, errors.New("--measure-commit-stats requires at least one UPDATE or DELETE pair")
 		}
 	}
+	return preparedProfileSchemaPair{options: opts, fixture: fixture, ddls: ddls, pairs: pairs,
+		configReceipt: configReceipt, skips: skips, eligible: eligible}, nil
+}
+
+// captureSchemaPairProfiles compares two freshly seeded schemas.
+func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOptions, deps profileSeededDeps) (profileBatchComparison, error) {
+	pair, err := prepareProfileSchemaPair(opts)
+	if err != nil {
+		return profileBatchComparison{}, err
+	}
+	return executeProfileSchemaPair(ctx, pair, deps)
+}
+
+func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchemaPair, deps profileSeededDeps) (report profileBatchComparison, err error) {
+	opts, fixture, ddls, pairs := prepared.options, prepared.fixture, prepared.ddls, prepared.pairs
+	configReceipt, skips, eligible := prepared.configReceipt, prepared.skips, prepared.eligible
 	var receipts profileSchemaPairReceipt
 	sideReceipts := [2]*profileSchemaReceipt{&receipts.Baseline, &receipts.Candidate}
 	for side, ddl := range ddls {
@@ -144,7 +211,7 @@ func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOption
 		}
 	}
 
-	selected, err := startOwnedProfileRuntime(deps)
+	selected, err := startOwnedProfileRuntime(deps, opts.RuntimeTargets)
 	if err != nil {
 		return report, err
 	}
@@ -178,9 +245,14 @@ func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOption
 		return report, fmt.Errorf("seed check differs across schemas (baseline %d rows %s, candidate %d rows %s)",
 			seeds[0].Rows, seeds[0].RowsSHA256, seeds[1].Rows, seeds[1].RowsSHA256)
 	}
+	observer := newProfileOptimizerObserver(opts.Optimizer)
 	var targets [2]profileCaptureTarget
 	for side, db := range dbs {
-		targets[side] = profileCaptureTarget{client: db.clients.Client, writer: db.writer, fixtureDigest: sideReceipts[side].FixtureSHA256}
+		db.writer.options = opts.Optimizer.queryOptions()
+		targets[side] = profileCaptureTarget{
+			client: db.clients.Client, writer: db.writer, fixtureDigest: sideReceipts[side].FixtureSHA256,
+			queryOptions: opts.Optimizer.queryOptions(), optimizer: observer,
+		}
 	}
 	report, err = executeProfileWorkload(ctx, targets, pairs, opts.Schedule)
 	// Both seeds are verified after a failed workload too.
@@ -206,11 +278,15 @@ func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOption
 				continue
 			}
 			comparison := &report.Comparisons[i]
+			if skips[i] != "" {
+				comparison.CommitStatsSkipReason = skips[i]
+				continue
+			}
 			executed := profileExecutedSQL(pair.Baseline, pair.BaselineExecution)
 			stats := &profileCommitStats{ExecutedSQLSHA256: planReportDigest(executed), AffectedRows: *comparison.AffectedRows}
 			probes := [2]*profileCommitProbe{&stats.Baseline, &stats.Candidate}
 			for side := range probes {
-				count, err := runProfileCommitProbe(ctx, deps, selected.Runtime, ddls[side].statements, fixture, pair, executed, stats.AffectedRows, seeds[0])
+				count, err := runProfileCommitProbe(ctx, deps, selected.Runtime, ddls[side].statements, fixture, pair, executed, stats.AffectedRows, seeds[0], opts.Optimizer)
 				if err != nil {
 					return report, fmt.Errorf("PROFILE workload pair %d commit probe on %s: %w", i+1, names[side], err)
 				}
@@ -227,6 +303,8 @@ func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOption
 	identity := selected.Identity
 	report.Mode = profileSchemaPairMode
 	report.Runtime = &identity
+	report.Optimizer = observer.receipt(eligible > 0)
+	report.Config = configReceipt
 	report.Schemas = &receipts
 	report.Fixture = &profileFixtureReceipt{SHA256: fixture.digest, SeedStatements: len(fixture.Seed), SeedCheck: seed}
 	return report, nil
@@ -235,8 +313,9 @@ func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOption
 // runProfileCommitProbe commits sql once in a fresh database seeded like the
 // PROFILE databases and returns its CommitStats.mutation_count, or nil when
 // the commit returned none. The DML must affect the same rows count PROFILE
-// observed; otherwise the transaction is rolled back and the probe fails.
-func runProfileCommitProbe(ctx context.Context, deps profileSeededDeps, runtime spanemuboost.RuntimeHandle, ddl []string, fixture preparedProfileFixture, pair preparedProfilePair, sql string, affected int64, seed *profileSeedCheckReceipt) (_ *int64, err error) {
+// observed; otherwise the transaction is rolled back and the probe fails. The
+// DML is sent with the same requested optimizer version as the captures.
+func runProfileCommitProbe(ctx context.Context, deps profileSeededDeps, runtime spanemuboost.RuntimeHandle, ddl []string, fixture preparedProfileFixture, pair preparedProfilePair, sql string, affected int64, seed *profileSeedCheckReceipt, optimizer profileOptimizerRequest) (_ *int64, err error) {
 	returning, err := profileThenReturn(sql)
 	if err != nil {
 		return nil, err
@@ -259,9 +338,10 @@ func runProfileCommitProbe(ctx context.Context, deps profileSeededDeps, runtime 
 	}
 	response, err := clients.Client.ReadWriteTransactionWithOptions(ctx, func(ctx context.Context, txn *spanner.ReadWriteTransaction) error {
 		stmt := spanner.Statement{SQL: sql, Params: pair.params}
+		options := spanner.QueryOptions{Options: optimizer.queryOptions()}
 		var count int64
 		if returning {
-			iter := txn.Query(ctx, stmt)
+			iter := txn.QueryWithOptions(ctx, stmt, options)
 			defer iter.Stop()
 			for {
 				_, err := iter.Next()
@@ -275,7 +355,7 @@ func runProfileCommitProbe(ctx context.Context, deps profileSeededDeps, runtime 
 			count = iter.RowCount
 		} else {
 			var err error
-			if count, err = txn.Update(ctx, stmt); err != nil {
+			if count, err = txn.UpdateWithOptions(ctx, stmt, options); err != nil {
 				return err
 			}
 		}
@@ -295,16 +375,21 @@ func runProfileCommitProbe(ctx context.Context, deps profileSeededDeps, runtime 
 }
 
 // profileSchemaPairFlagError runs after profileFixtureFlagError, so a set
-// --fixture already implies --capture.
-func profileSchemaPairFlagError(fixture, baselineDDL, candidateDDL string, measureCommitStats bool) error {
-	pair := baselineDDL != "" || candidateDDL != ""
+// --fixture already implies --capture. An empty commitStatsPolicy means the
+// flag was not given.
+func profileSchemaPairFlagError(fixture, baselineDDL string, hasCandidateDDL, measureCommitStats bool, commitStatsPolicy string) error {
+	pair := baselineDDL != "" || hasCandidateDDL
 	switch {
-	case pair && (baselineDDL == "" || candidateDDL == ""):
+	case pair && (baselineDDL == "" || !hasCandidateDDL):
 		return errors.New("--baseline-ddl and --candidate-ddl are required together")
 	case pair && fixture == "":
 		return errors.New("--baseline-ddl and --candidate-ddl require --capture and --fixture")
 	case measureCommitStats && !pair:
 		return errors.New("--measure-commit-stats requires --baseline-ddl and --candidate-ddl")
+	case commitStatsPolicy != "" && commitStatsPolicy != profileCommitStatsStrict && commitStatsPolicy != profileCommitStatsEligible:
+		return fmt.Errorf("unsupported --commit-stats-policy %q; use strict or eligible", commitStatsPolicy)
+	case commitStatsPolicy != "" && !measureCommitStats:
+		return errors.New("--commit-stats-policy requires --measure-commit-stats")
 	}
 	return nil
 }

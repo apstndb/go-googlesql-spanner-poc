@@ -232,12 +232,21 @@ func (db *profileSeededDB) close() error {
 }
 
 // startOwnedProfileRuntime applies the guard shared by the seeded modes and
-// always cold-starts the pinned Omni runtime.
-func startOwnedProfileRuntime(deps profileSeededDeps) (planReportRuntimeSelection, error) {
+// always cold-starts the pinned Omni runtime. An empty runtimeTargets uses the
+// pins bundled with this binary.
+func startOwnedProfileRuntime(deps profileSeededDeps, runtimeTargets string) (planReportRuntimeSelection, error) {
 	if err := checkNoEmulatorHost(); err != nil {
 		return planReportRuntimeSelection{}, err
 	}
-	return selectPlanReportRuntime(planReportOptions{Backend: "omni"}, "", deps.Runtime)
+	return selectPlanReportRuntime(planReportOptions{Backend: "omni", RuntimeTargets: runtimeTargets}, "", deps.Runtime)
+}
+
+// profileSeededOptions configures a single-fixture seeded capture.
+type profileSeededOptions struct {
+	FixturePath, WorkloadPath string
+	Schedule                  *profileSchedule
+	Optimizer                 profileOptimizerRequest
+	RuntimeTargets            string
 }
 
 // checkNoEmulatorHost rejects SPANNER_EMULATOR_HOST: the Spanner client
@@ -269,15 +278,15 @@ func verifyProfileSeedAfter(ctx context.Context, client *spanner.Client, fixture
 // captureSeededProfiles runs a workload against a fixture database on an
 // owned Omni runtime. It returns a report only when every capture, the seed
 // check and every cleanup succeeded.
-func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string, schedule *profileSchedule, deps profileSeededDeps) (report profileBatchComparison, err error) {
+func captureSeededProfiles(ctx context.Context, opts profileSeededOptions, deps profileSeededDeps) (report profileBatchComparison, err error) {
 	if err := checkNoEmulatorHost(); err != nil {
 		return report, err
 	}
-	fixture, err := readProfileFixture(fixturePath, false)
+	fixture, err := readProfileFixture(opts.FixturePath, false)
 	if err != nil {
 		return report, err
 	}
-	data, err := os.ReadFile(workloadPath)
+	data, err := os.ReadFile(opts.WorkloadPath)
 	if err != nil {
 		return report, err
 	}
@@ -285,7 +294,10 @@ func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string
 	if err != nil {
 		return report, err
 	}
-	selected, err := startOwnedProfileRuntime(deps)
+	if err := opts.Optimizer.checkHints(pairs); err != nil {
+		return report, err
+	}
+	selected, err := startOwnedProfileRuntime(deps, opts.RuntimeTargets)
 	if err != nil {
 		return report, err
 	}
@@ -306,8 +318,13 @@ func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string
 	if err != nil {
 		return report, fmt.Errorf("seed check before the workload: %w", err)
 	}
-	target := profileCaptureTarget{client: db.clients.Client, writer: db.writer, fixtureDigest: fixture.digest}
-	report, err = executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, schedule)
+	observer := newProfileOptimizerObserver(opts.Optimizer)
+	db.writer.options = opts.Optimizer.queryOptions()
+	target := profileCaptureTarget{
+		client: db.clients.Client, writer: db.writer, fixtureDigest: fixture.digest,
+		queryOptions: opts.Optimizer.queryOptions(), optimizer: observer,
+	}
+	report, err = executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, opts.Schedule)
 	// The seed is verified after a failed workload too.
 	if checkErr := verifyProfileSeedAfter(ctx, db.clients.Client, fixture, before); checkErr != nil {
 		err = errors.Join(err, checkErr)
@@ -320,6 +337,7 @@ func captureSeededProfiles(ctx context.Context, fixturePath, workloadPath string
 	}
 	identity := selected.Identity
 	report.Runtime = &identity
+	report.Optimizer = observer.receipt(false)
 	report.Fixture = &profileFixtureReceipt{
 		SHA256: fixture.digest, DDLStatements: len(fixture.DDL), SeedStatements: len(fixture.Seed), SeedCheck: before,
 	}
@@ -380,6 +398,8 @@ type profileWriteAPI interface {
 type profileWriter struct {
 	api     profileWriteAPI
 	session string
+	// options, when set, is sent with every ExecuteSql request.
+	options *spannerpb.ExecuteSqlRequest_QueryOptions
 }
 
 // profileRollbackTimeout bounds a rollback and the after-workload seed
@@ -410,9 +430,10 @@ func (w *profileWriter) capture(ctx context.Context, pair preparedProfilePair, s
 	}
 	req := &spannerpb.ExecuteSqlRequest{
 		Session: w.session, Sql: executed, QueryMode: spannerpb.ExecuteSqlRequest_PROFILE, Seqno: 1,
-		Transaction: &spannerpb.TransactionSelector{Selector: &spannerpb.TransactionSelector_Id{Id: tx.GetId()}},
-		Params:      &structpb.Struct{Fields: pair.values},
-		ParamTypes:  pair.types,
+		Transaction:  &spannerpb.TransactionSelector{Selector: &spannerpb.TransactionSelector_Id{Id: tx.GetId()}},
+		Params:       &structpb.Struct{Fields: pair.values},
+		ParamTypes:   pair.types,
+		QueryOptions: w.options,
 	}
 	result, err := w.api.ExecuteSql(ctx, req)
 	if err != nil {

@@ -996,18 +996,30 @@ Usage of spanner-query-gen profile-compare:
         JSON manifest of PROFILE capture pairs
   -candidate string
         candidate PROFILE capture JSON
-  -candidate-ddl string
-        candidate DDL file for --fixture; requires --baseline-ddl
+  -candidate-ddl value
+        candidate DDL file for --fixture; repeat for multiple schema pairs
   -capture string
         JSON workload of PROFILE statement pairs (DML requires --fixture)
+  -cases string
+        JSON cases naming config targets and their explicit typed-parameter values; an alternative to --capture for --baseline-ddl and --candidate-ddl
+  -catalog string
+        with --config and --cases, the Spanner catalog whose DDL --baseline-ddl and --candidate-ddl replace
+  -commit-stats-policy string
+        with --measure-commit-stats: strict (default) requires every UPDATE or DELETE pair to execute the same DML on both sides; eligible skips the commit probe of pairs that do not and reports commit_stats null with a reason
+  -config string
+        with --cases, query code generation config whose registered targets of --catalog form the schema-pair workload
   -database string
         Spanner database resource for --capture
   -fixture string
         JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs
   -measure-commit-stats
         with --baseline-ddl and --candidate-ddl, commit each UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts
+  -optimizer-version string
+        with --fixture, optimizer version sent with every PROFILE capture and commit probe; defaults to SPANNER_OPTIMIZER_VERSION, then the runtime default
   -repeat int
         measured rounds per --capture pair; even rounds run the candidate first (default 1)
+  -runtime-targets string
+        with --fixture, runtime target registry file for the cold-started Omni; default uses pins bundled with this binary
   -warmup int
         unreported warmup rounds per --capture pair
 ```
@@ -1216,6 +1228,16 @@ results, and successful rollback, seed verification, and cleanup. For
 application-owned transaction boundaries and prewrite reads, see
 [Plan-report investigations](#plan-report-investigations).
 
+#### Optimizer and runtime selection for seeded fixtures
+
+`--optimizer-version` and `--runtime-targets` apply to both single-fixture and schema-pair `profile-compare` runs. Optimizer version precedence is `--optimizer-version`, then `SPANNER_OPTIMIZER_VERSION`, then the runtime default.
+
+- **Hint conflicts:** When an optimizer version is pinned, an explicit statement hint with a conflicting `OPTIMIZER_VERSION` is rejected.
+The CLI sends the requested version through RPC query options for reads, DML
+`PROFILE` and commit probes. The report records the request source and the
+version observed in `PROFILE` statistics. For commit probes it records the
+version sent, because `CommitStats` does not expose the effective version.
+
 ### Compare a seeded workload across two DDL schemas
 
 Use `--baseline-ddl` and `--candidate-ddl` with `--capture` and `--fixture` to
@@ -1258,7 +1280,7 @@ SQL files provide the schemas.
 
 #### Flag and isolation rules
 
-`--baseline-ddl` and `--candidate-ddl` must be passed together, require `--capture` and `--fixture`, and are mutually exclusive with `--database` (and are rejected when `SPANNER_EMULATOR_HOST` is set). Each schema is applied to its own invocation-owned random database in the same Omni container. `seed_check` verifies that its projected row count and row digest match across both databases before `PROFILE` and remain unchanged per database after the interleaved `PROFILE` rounds (within `seed_check`'s projection). Cleanup is attempted on setup, rollback, seed-check, or probe failure, and report emission requires successful cleanup.
+`--baseline-ddl` and `--candidate-ddl` must be passed together and require a `--fixture` and either `--capture` or `--config` with `--cases`. They are mutually exclusive with `--database` (and are rejected when `SPANNER_EMULATOR_HOST` is set). Each schema is applied to its own invocation-owned random database in the same Omni container. `seed_check` verifies that its projected row count and row digest match across both databases before `PROFILE` and remain unchanged per database after the interleaved `PROFILE` rounds (within `seed_check`'s projection). Cleanup is attempted on setup, rollback, seed-check, or probe failure, and report emission requires successful cleanup.
 
 #### Opt-in commit mutation probe (`--measure-commit-stats`)
 
@@ -1271,6 +1293,10 @@ Id = @key`), verifies the fresh seed digest and affected-row count against the
 `comparisons[].commit_stats` with `mutation_count` and
 `candidate_minus_baseline`. If either side omits commit statistics, its count
 and the difference are `null`.
+
+#### Commit-stats eligibility (`--commit-stats-policy`)
+
+`--measure-commit-stats` defaults to `strict`, requiring identical executed DML across both sides and equal affected-row counts. Passing `--commit-stats-policy=eligible` skips the commit probe when a DML pair has mismatched executed DML, recording an explicit `null` and a skip reason while still running rollback `PROFILE` and seed checks (including when every DML pair is skipped). Commit probes require at least one UPDATE or DELETE in the workload. Runtime errors still fail the command. Mutation counts quantify committed mutation units and do not measure commit latency.
 
 #### Counter and measurement units
 
@@ -1295,6 +1321,51 @@ median of one across all three schemas.
 | `update-index-key` | `mutation_count` (mutation units) | `2` | `4` | `5` |
 | `update-payload` | `mutation_count` (mutation units) | `2` | `2` | `4` |
 | `delete-returning` | `mutation_count` (mutation units) | `1` | `2` | `2` |
+
+#### Reuse `querygen.yaml` targets (`--cases`) and compare multiple candidates
+
+Use `--config`, `--catalog`, and `--cases` to profile registered `PLAN` query and write (`UPDATE` and `DELETE`) targets against real REST-encoded bindings instead of synthetic `PLAN` binds. Use `--capture` instead when a pair requires explicitly different per-side SQL or hints.
+
+```sh
+spanner-query-gen profile-compare --config querygen.yaml --catalog app \
+  --cases cases.json --fixture fixture.json \
+  --baseline-ddl baseline.sql --candidate-ddl regular.sql --candidate-ddl covering.sql \
+  --optimizer-version 8
+```
+
+For this example, register the read under `queries` in `querygen.yaml`.
+
+```yaml
+- name: BySeq
+  catalog: app
+  kind: sql
+  sql: SELECT Id, Seq, Payload FROM Samples WHERE Seq > @seq ORDER BY Seq
+  params:
+  - name: seq
+    type: INT64
+  result:
+    struct: PayloadRow
+```
+
+The `cases.json` manifest uses `version: "v1alpha1"` and binds each `case_id` to a `target` ID from `querygen.yaml` with REST-encoded parameter values. Encode `INT64` values as strings.
+
+```json
+{
+  "version": "v1alpha1",
+  "cases": [
+    {
+      "case_id": "by-seq",
+      "target": "query/BySeq",
+      "values": {
+        "seq": "990"
+      }
+    }
+  ]
+}
+```
+
+- **Schema and fingerprint linkage:** Keep DDL in `--baseline-ddl` and `--candidate-ddl` (omitting `ddl` from `fixture.json`). Reports cross-link the exact SQL and type/binding fingerprints to `PLAN`.
+- **Single vs multiple candidates:** All local inputs are preflighted before starting a runtime. A single `--candidate-ddl` retains the existing `schema_pair` output shape; repeating `--candidate-ddl` emits `schema_matrix` with candidates in flag order and one full pair report per entry. Each pair cold-starts its own runtime and seeds a fresh baseline. If any pair fails, the command reports the error and emits no matrix.
 
 ## Closed SQL choices
 
