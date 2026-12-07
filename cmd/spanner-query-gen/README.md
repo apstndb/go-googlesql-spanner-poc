@@ -662,34 +662,45 @@ and run seek-size comparisons and mutation measurements separately. The
 report records `input.index_compare_file_sha256` and groups
 the variant IDs under `index_comparison_targets`.
 
-### Compare plans before and after a DDL change
+### Compare baseline and candidate plans (`plan-compare`)
 
-Use `plan-compare` to plan the same registered targets against two DDL files
-in one Omni runtime. It applies each file independently to a separate
-database for the selected Spanner GoogleSQL catalog and includes that
-catalog's non-federated targets. Use `--drop-created-databases` to remove
-the databases it creates when using an attached endpoint.
+`plan-compare` compares isolated baseline and candidate DDL schemas using the query declarations and typed parameters in `querygen.yaml`. Use `--output markdown` for a condensed report. Add `--stable` to omit per-target error detail from diffs.
 
 ```sh
 spanner-query-gen plan-compare --config querygen.yaml --catalog app \
   --baseline-ddl baseline.sql --candidate-ddl candidate.sql \
-  --optimizer-version 9 --drop-created-databases --summary
+  --optimizer-version 9 --drop-created-databases --output markdown --stable
 ```
+
+JSON remains the default. JSON and YAML support `--summary` to reduce the
+nested side reports. Markdown shows each target's status, scans on both sides
+and access-path equality alongside the input, runtime and optimizer settings.
+`--stable` omits free-form errors from all three formats, including nested
+reports. It retains each failure status.
 
 The report records the DDL digests and aligns the plans by target ID. Each
 side includes a SQL digest and a digest of the bound parameter names and
 declared types. The planner supplies the synthetic values used by
 `plan-report`. Check the per-target status for operator tree changes,
 missing targets, per-side errors, and analysis mismatches. For comparable
-plans, `access_paths_equal` checks normalized access paths separately. Omit
-`--summary` for the full reports.
+plans, `access_paths_equal` checks normalized access paths separately.
 
 For example, on Omni `2026.r4-lts.3` with requested optimizer version 9, adding
 `CREATE INDEX SamplesBySeq ON Samples(Seq) STORING (Payload)` to a table keyed
 by `Id` changed `SELECT Payload FROM Samples WHERE Seq = @seq` from a base-table
 scan to an index scan. The corresponding lookup by `Id` kept its plan.
-Use [PROFILE](#compare-captured-profile-results) on representative data to
-measure scan work and latency.
+
+### Choosing between empty `PLAN`, seeded `PROFILE`, and `CommitStats`
+
+- **Analyzer and empty `PLAN` (`plan-report`, `plan-compare`):** The analyzer derives result row types, while empty `PLAN` establishes query scope, planned access paths, predicate placement (seek, residual, and scan conditions), and planned join/scan structure without requiring realistic data volume.
+- **Seeded `PROFILE` (`profile-compare`):** Measures actual `rows_scanned`, CPU, and elapsed-time distributions at fixed bindings and data volume.
+- **`CommitStats` (`--measure-commit-stats`):** Measures committed mutation units as an index-maintenance proxy when both sides execute the same DML and affect the same number of rows.
+
+#### Practical workflows and authoring rules
+
+1. **Analyze a pre-write `SELECT` with `plan-report`:** Check planned access paths and predicate placement (with result types from the analyzer) before pairing or executing write paths.
+2. **Decide whether to pin an index on seeded data:** Run `profile-compare` across both low and high fractions of rows matching to compare actual `rows_scanned`, CPU, and elapsed distributions before forcing an index hint.
+3. **Authoring boundaries:** Restrict dynamic `ORDER BY`, table, or projection names to a finite authorized list, use separate query names for genuinely different row shapes, and keep DDL files separate from mixed DML workload or seed files.
 
 ## Compare seekable key sizes
 

@@ -92,7 +92,7 @@ func (a *ddlPlanAnalyzer) AnalyzePlan(_ context.Context, stmt spanner.Statement,
 
 func (a *ddlPlanAnalyzer) Close() error { *a.closed++; return nil }
 
-func runPlanCompareFixture(t *testing.T, dir, config string, candidate string) (planCompareReport, []string, int, error) {
+func runPlanCompareFixture(t *testing.T, dir, config string, candidate string, stable bool) (planCompareReport, []string, int, error) {
 	t.Helper()
 	cfg, err := readConfig(config)
 	if err != nil {
@@ -101,7 +101,7 @@ func runPlanCompareFixture(t *testing.T, dir, config string, candidate string) (
 	writeTestFile(t, filepath.Join(dir, "candidate.sql"), candidate)
 	opts := planCompareOptions{
 		Catalog: "app", BaselineDDL: filepath.Join(dir, "base.sql"), CandidateDDL: filepath.Join(dir, "candidate.sql"),
-		Report: planReportOptions{Backend: "omni", Format: reference.FormatCurrent, RenderMode: reference.RenderModePlan},
+		Report: planReportOptions{Backend: "omni", Format: reference.FormatCurrent, RenderMode: reference.RenderModePlan, Stable: stable},
 	}
 	sides, err := preparePlanCompareSides(cfg, dir, opts)
 	if err != nil {
@@ -142,7 +142,7 @@ func TestPlanCompareSides(t *testing.T) {
 	dir, config := planCompareFixture(t)
 
 	t.Run("same DDL", func(t *testing.T) {
-		report, opened, _, err := runPlanCompareFixture(t, dir, config, planCompareBaseDDL)
+		report, opened, _, err := runPlanCompareFixture(t, dir, config, planCompareBaseDDL, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestPlanCompareSides(t *testing.T) {
 	})
 
 	t.Run("added index", func(t *testing.T) {
-		report, _, _, err := runPlanCompareFixture(t, dir, config, planCompareBaseDDL+"\nCREATE INDEX SamplesBySeq ON Samples(Seq) STORING (Payload);")
+		report, _, _, err := runPlanCompareFixture(t, dir, config, planCompareBaseDDL+"\nCREATE INDEX SamplesBySeq ON Samples(Seq) STORING (Payload);", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func TestPlanCompareSides(t *testing.T) {
 	// A changed column type changes the write's typed binding: that is not a
 	// schema-only plan difference.
 	t.Run("binding changed", func(t *testing.T) {
-		report, _, _, err := runPlanCompareFixture(t, dir, config, strings.Replace(planCompareBaseDDL, "Payload STRING(MAX)", "Payload BYTES(MAX)", 1))
+		report, _, _, err := runPlanCompareFixture(t, dir, config, strings.Replace(planCompareBaseDDL, "Payload STRING(MAX)", "Payload BYTES(MAX)", 1), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +190,7 @@ func TestPlanCompareSides(t *testing.T) {
 
 	// The candidate DDL lacks a column the query reads: analysis fails there.
 	t.Run("incompatible DDL", func(t *testing.T) {
-		report, _, _, err := runPlanCompareFixture(t, dir, config, "CREATE TABLE Samples (Id INT64 NOT NULL, Payload STRING(MAX)) PRIMARY KEY (Id);")
+		report, _, _, err := runPlanCompareFixture(t, dir, config, "CREATE TABLE Samples (Id INT64 NOT NULL, Payload STRING(MAX)) PRIMARY KEY (Id);", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,6 +209,37 @@ func TestPlanCompareSides(t *testing.T) {
 	}
 }
 
+func TestPlanCompareOutput(t *testing.T) {
+	dir, config := planCompareFixture(t)
+	const incompatible = "CREATE TABLE Samples (Id INT64 NOT NULL, Payload STRING(MAX)) PRIMARY KEY (Id);"
+	for _, stable := range []bool{false, true} {
+		report, _, _, err := runPlanCompareFixture(t, dir, config, incompatible, stable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate := report.Targets[0].Candidate
+		if candidate.Status != "error" || (candidate.Error == "") != stable {
+			t.Fatalf("stable=%v: candidate %+v", stable, candidate)
+		}
+		if got := report.Sides.Candidate.(planReport); got.Stable != stable ||
+			(got.Queries[0].Error == "") != stable {
+			t.Fatalf("stable=%v: candidate side error=%q", stable, got.Queries[0].Error)
+		}
+		for _, format := range []string{"markdown", "md", "json", "yaml"} {
+			var out bytes.Buffer
+			if err := writePlanCompareReport(&out, report, format); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.String(); !strings.Contains(got, "query/Payload") || !strings.Contains(got, "Samples") {
+				t.Fatalf("%s missing target or scan: %s", format, got)
+			}
+			if strings.Contains(out.String(), "Candidate query/Payload:") != (!stable && (format == "markdown" || format == "md")) {
+				t.Fatalf("stable=%v format=%s unexpected diagnostic output: %s", stable, format, &out)
+			}
+		}
+	}
+}
+
 // Input errors are reported before any runtime is selected.
 func TestPlanCompareRejectsBeforeRuntime(t *testing.T) {
 	dir, config := planCompareFixture(t)
@@ -221,7 +252,7 @@ func TestPlanCompareRejectsBeforeRuntime(t *testing.T) {
 		{[]string{"--catalog", "app", "--baseline-ddl", base}, "requires --catalog, --baseline-ddl and --candidate-ddl"},
 		{[]string{"--catalog", "missing", "--baseline-ddl", base, "--candidate-ddl", base}, `catalog "missing" was not found`},
 		{[]string{"--catalog", "app", "--baseline-ddl", base, "--candidate-ddl", filepath.Join(dir, "none.sql")}, "--candidate-ddl:"},
-		{[]string{"--catalog", "app", "--baseline-ddl", base, "--candidate-ddl", base, "--output", "markdown"}, "use json or yaml"},
+		{[]string{"--catalog", "app", "--baseline-ddl", base, "--candidate-ddl", base, "--output", "csv"}, "use json, yaml, or markdown"},
 	} {
 		var out bytes.Buffer
 		err := run(append([]string{"plan-compare", "--config", config}, tc.args...), &out, &bytes.Buffer{})
