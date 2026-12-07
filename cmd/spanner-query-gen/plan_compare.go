@@ -103,7 +103,8 @@ func runPlanCompare(args []string, stdout, stderr io.Writer) error {
 	catalog := fs.String("catalog", "", "Spanner catalog whose DDL each side replaces; only its query and write targets are planned")
 	baselineDDL := fs.String("baseline-ddl", "", "DDL file for the baseline side")
 	candidateDDL := fs.String("candidate-ddl", "", "DDL file for the candidate side")
-	output := fs.String("output", "json", "report output format: json or yaml")
+	output := fs.String("output", "json", "report output format: json, yaml, or markdown")
+	stable := fs.Bool("stable", false, "omit free-form per-target errors from the report")
 	summary := fs.Bool("summary", false, "embed each side's plan-report --summary projection instead of the full report")
 	dropCreatedDatabases := fs.Bool("drop-created-databases", false, "drop databases created by this command when closing clients; default retains random databases on attached endpoints")
 	runtimeTargets := fs.String("runtime-targets", "", "runtime target registry file for cold starts; default uses pins bundled with this binary")
@@ -123,8 +124,10 @@ func runPlanCompare(args []string, stdout, stderr io.Writer) error {
 	if strings.TrimSpace(*catalog) == "" || strings.TrimSpace(*baselineDDL) == "" || strings.TrimSpace(*candidateDDL) == "" {
 		return errors.New("plan-compare requires --catalog, --baseline-ddl and --candidate-ddl")
 	}
-	if *output != "json" && *output != "yaml" {
-		return fmt.Errorf("unsupported --output %q; use json or yaml", *output)
+	switch *output {
+	case "json", "yaml", "markdown", "md":
+	default:
+		return fmt.Errorf("unsupported --output %q; use json, yaml, or markdown", *output)
 	}
 	identity, err := planReportBackendIdentityFromFlags("omni", *backendVersion, *backendImageDigest)
 	if err != nil {
@@ -142,7 +145,7 @@ func runPlanCompare(args []string, stdout, stderr io.Writer) error {
 		Catalog: *catalog, BaselineDDL: *baselineDDL, CandidateDDL: *candidateDDL,
 		Report: planReportOptions{
 			Backend: "omni", Format: reference.FormatCurrent, RenderMode: reference.RenderModePlan,
-			Summary: *summary, DropCreatedDatabases: *dropCreatedDatabases, RuntimeTargets: *runtimeTargets, Identity: identity,
+			Summary: *summary, Stable: *stable, DropCreatedDatabases: *dropCreatedDatabases, RuntimeTargets: *runtimeTargets, Identity: identity,
 			Optimizer: planReportOptimizerEnvironment{
 				Version:           strings.TrimSpace(*optimizerVersion),
 				StatisticsPackage: strings.TrimSpace(*optimizerStatisticsPackage),
@@ -158,19 +161,7 @@ func runPlanCompare(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	report.Input.ConfigSHA256 = configDigest
-	var data []byte
-	if *output == "yaml" {
-		data, err = marshalYAMLViaJSON(report)
-	} else {
-		data, err = marshalIndentedJSON(report)
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := stdout.Write(data); err != nil {
-		return err
-	}
-	return planCompareCleanupErrors(sides)
+	return errors.Join(writePlanCompareReport(stdout, report, *output), planCompareCleanupErrors(sides))
 }
 
 // planCompareInputSide is one prepared side: the config with the catalog's DDL
@@ -255,6 +246,13 @@ func runPlanCompareSides(ctx context.Context, sides [2]*planCompareInputSide, op
 		}
 		if err := validatePlanReportInvariants(side.report); err != nil {
 			return report, fmt.Errorf("%s: %w", side.label, err)
+		}
+		if reportOpts.Stable {
+			// Backend messages may include random database names and request IDs.
+			// Keep the structured failure status on both comparison projections.
+			for i := range side.report.Queries {
+				side.report.Queries[i].Error = ""
+			}
 		}
 	}
 	report = comparePlanReports(sides, opts.Catalog)
