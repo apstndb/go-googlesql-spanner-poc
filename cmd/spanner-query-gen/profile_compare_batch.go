@@ -30,13 +30,16 @@ type profileBatchComparison struct {
 	Version       string           `json:"version"`
 	ReadTimestamp *time.Time       `json:"read_timestamp,omitempty"`
 	Schedule      *profileSchedule `json:"schedule,omitempty"`
-	// Runtime and Fixture are set by the seeded --fixture mode.
-	Runtime *planReportBackendIdentity `json:"runtime,omitempty"`
-	Fixture *profileFixtureReceipt     `json:"fixture,omitempty"`
+	// Runtime, Optimizer and Fixture are set by the seeded --fixture mode.
+	Runtime   *planReportBackendIdentity `json:"runtime,omitempty"`
+	Optimizer *profileOptimizerReceipt   `json:"optimizer,omitempty"`
+	Fixture   *profileFixtureReceipt     `json:"fixture,omitempty"`
 	// Mode is "schema_pair" when --baseline-ddl and --candidate-ddl ran the
 	// workload against two databases; it is omitted otherwise.
 	Mode    string                    `json:"mode,omitempty"`
 	Schemas *profileSchemaPairReceipt `json:"schemas,omitempty"`
+	// Config is set when --config and --cases supplied the workload.
+	Config *profileConfigReceipt `json:"config,omitempty"`
 	// ReadTimestamps replaces ReadTimestamp when each side read its own
 	// database.
 	ReadTimestamps *profileSideTimestamps `json:"read_timestamps,omitempty"`
