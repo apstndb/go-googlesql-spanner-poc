@@ -14,6 +14,9 @@ sources:
   - id: replay
     resource: evidence/emulator-1.5.60-20261208/replay.json
     title: "Paired endpoint and registry receipt"
+  - id: upstream-issue-observations
+    resource: evidence/emulator-1.5.60-20261208/upstream-issue-observations.json
+    title: "GoogleSQL reproduction inputs and observed outcomes for issues #419–#428"
 ---
 
 # Cloud Spanner Emulator 1.5.60 verification
@@ -80,6 +83,23 @@ The dedicated queue workloads completed on both images. The GoogleSQL
 follow-up repeated the workload with a receive after re-enabling
 delivery. Streaming RECEIVE returned the initial payload in both
 dialects before the options were applied.
+
+## Upstream issues verified on v1.5.60
+
+Follow-up probes ran on December 8, 2026 JST using GoogleSQL on the same pinned v1.5.60 amd64 image. The [retained observations](evidence/emulator-1.5.60-20261208/upstream-issue-observations.json) contain the SQL, RPC statuses, and relevant rows or DDL excerpts under each issue number, keyed as `issues.<number>`.
+
+| Upstream issue | Observed result on Emulator v1.5.60 |
+| --- | --- |
+| [#419](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/419) | `CREATE TABLE` with `columnar_policy='disabled'` succeeded. Querying `INFORMATION_SCHEMA.TABLE_OPTIONS` returned `InvalidArgument` (`Table not found`). `GetDatabaseDdl` omitted the option. |
+| [#420](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/420) | A direct query of `INFORMATION_SCHEMA.INDEX_OPTIONS` returned `InvalidArgument` (`Table not found`). |
+| [#421](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/421) | Selecting `IS_INHERITED` from `INFORMATION_SCHEMA.COLUMN_OPTIONS` returned `InvalidArgument` (`Unrecognized name: IS_INHERITED`). |
+| [#422](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/422) | The property-only `OPTIONS(description='id')` clause returned `InvalidArgument` (`OPTIONS clause is not supported for property definitions`). |
+| [#423](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/423) | `DEFAULT LABEL OPTIONS(description='thing')` returned `InvalidArgument` (`OPTIONS clause is not supported for labels`). |
+| [#424](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/424) | Setting `score_version=1` succeeded. The `DATABASE_OPTIONS` query returned zero rows, and `GetDatabaseDdl` emitted `score_version = ''`. |
+| [#425](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/425) | All ten direct queries of the listed privilege and role grant views returned `InvalidArgument` (`Table not found`). The probe tested view availability. |
+| [#426](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/426) | For the tested key permutation, the valid child tuple `(2,3,1)` returned `FailedPrecondition`. The invalid tuple `(3,1,2)` committed and appeared in the orphan query. The alternate child primary key passed both controls. |
+| [#427](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/427) | Both child tables were created. The first child rejected a missing parent key, but the second accepted it and the orphan query returned `(100,999)`. The child with a distinct name rejected the same invalid insert. |
+| [#428](https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/issues/428) | Graph creation with `validate_element_key_uniqueness=true` succeeded for `KEY(Name)` even though `Name` had duplicate values and no unique index. The exported DDL and graph metadata omitted the option. |
 
 ## Source changes not executed
 
