@@ -545,6 +545,7 @@
     "emulator-1.5.60-20261208/file-ledger.json": "8e5384d16ca97108036d4654cb6206ab18e0bcb3668107af1db43a17a2931e10",
     "emulator-1.5.60-20261208/probe.go.txt": "712290a6aab6194857a9841a9efb777ffb556c16c54a684fd432b5d31f1379fa",
     "emulator-1.5.60-20261208/replay.json": "f7c6f678eebcadd951d36d3e19ad2db0c8af16f9f600980f5726743f4832f735",
+    "emulator-1.5.60-20261208/upstream-issue-observations.json": "255075917c7d45db98d2b9d412a0ebeb152300daf24b7bc20c83609856fcda78",
     "emulator-1.5.60-20261208/verify.py": "ec63ba0af30e51d8013bd91016f252fd9cc4ae98c78b0ff0a51df4619636bac9",
     "emulator-issue-candidates-20261031/assertions.json": "df970691eba77b4232c088c7aa96c6aa2fc5b0278e3b894b4db0c4d19099c892",
     "emulator-issue-candidates-20261031/sources/analyze.py": "98522480a8a17c81b0145e74b20d4d01900cf4eebc29c1e2003ea95d55d11257",
