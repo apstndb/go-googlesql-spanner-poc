@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| Emulator 1.5.59 and 1.5.60 linux/amd64, 2026-12-08 JST | [Emulator 1.5.60 verification](cloud-spanner-emulator-1.5.60-20261208.md). Paired JSON DML, change-stream, isolation, foreign-key, vector-index and queue probes with a 250-file source ledger. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-07 JST | [Optimizer-8 PROFILE schema matrix](managed-profile-168-20261207.md). The three layouts match on SELECT scan rows (1,000 / 1,000 / 10), UPDATE scan rows, and CommitStats mutation counts (2 / 2 / 4). |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-06–07 JST | [Automatic parameter names, collisions, and SQL rewrites](managed-order-limit-20261206.md#automatic-parameter-names-by-type). Includes PROTO and ARRAY before-and-after SQL and the numbered collision controls. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-06 JST | [Managed ORDER BY LIMIT replay and documentation checks](managed-order-limit-20261206.md). The managed replay matched all 26 profile counts and 81 commit-wait classifications. The note retains variable query-statistics capture counts and SQL probes for the mirror changes. [Fingerprint follow-up](managed-order-limit-20261206.md#fingerprint-input-after-automatic-parameterization) matches 98 statistics rows. |
