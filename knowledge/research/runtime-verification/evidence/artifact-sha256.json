@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-12-06",
+  "recorded_on": "2026-12-07",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
     "singers-mutation-count-managed-20261204/observations.json": "79944cc84fe551ce909d8a8a8c725a77b49f908fc537a6f28b75ada1cc452e7b",
@@ -2812,6 +2812,14 @@
     "googlesql-feature-on-20261202/grouping-cases.json": "00f67aac5f48fa2ed3e0b5b6b2e8cc973b69d3ec375ae2696feb302d4eaf678d",
     "googlesql-feature-on-20261202/grouping-results.json": "0102f5fdfa92dbdb65291900b57c193b206c09718e6e48b006cda7166c6a0dca",
     "googlesql-feature-on-20261202/results.json": "b0b9d00651565947abdf6233beb18d3a55c10d0faae143b114a1511bafe619b8",
+    "managed-profile-168-20261207/fixture/baseline.sql": "f73e85afd8575851b48502b3847aa1fea08454d9fe69d8948eff6084054161de",
+    "managed-profile-168-20261207/fixture/cases.json": "3c695c06f4b19db04786690e0de2b00f42ef675e0ad66b62e6e46d491700e5bf",
+    "managed-profile-168-20261207/fixture/covering.sql": "ae0abf9d0d2da8e26c5940b196533a6843a057362e878b546e9a3df8b789e868",
+    "managed-profile-168-20261207/fixture/fixture.json": "26ad57006ca8900e44c8b2b24fd427ff3b9fe2c56347ec92cb433d93a5dd01de",
+    "managed-profile-168-20261207/fixture/querygen.yaml": "3f490ab9c281120b5f90d5cc6e89e6c6f07c46947aecbd67b72aa5da7c532b89",
+    "managed-profile-168-20261207/fixture/regular.sql": "25989bc5a55703a9edd2d094d3f628de0d4c5c3a03f5bc5234e8e35dc2d4fb2f",
+    "managed-profile-168-20261207/observations.json": "2e7a5f2a1369221ccf4e9088ae70523a13120097b9f3f83a6b5b028d78841d87",
+    "managed-profile-168-20261207/probe.go.txt": "8136ccd6c45b5542ebf4af06490bd8a83781bc14291be1178385fe8d584f1e50",
     "managed-profile-schema-20261204/fixture/baseline.sql": "aa136d7efbb24941b5b39e44f3acf11ae07fe06be9351826d5e8a764903738d2",
     "managed-profile-schema-20261204/fixture/candidate-storing.sql": "70afbb104fe16e17837aa26601e49a0166d0949af0b07cac500915b9899488da",
     "managed-profile-schema-20261204/fixture/candidate.sql": "8d517ebd47c93ab2e18d789d351c5003df982181c0170d57faf15ad730a2b38f",

@@ -65,6 +65,7 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-06 JST, r4 LTS.3 linux/arm64 | First coverage | 26 profiles distinguished index direction from projection coverage. 81 controlled commits isolated index-key contention and tested a bounded predicate. Two query-statistics buckets grouped tagged SQL with different representative texts. | [ORDER BY LIMIT replay](../omni-order-limit-replay-20261206.md) |
 | 2026-12-06 JST, r4 LTS.3 linux/arm64 | Follow-up | Matched managed across 98 query-statistics fingerprint rows, including direct replay of rewritten SQL and request-tag controls. | [Fingerprint follow-up](../managed-order-limit-20261206.md#fingerprint-input-after-automatic-parameterization) |
 | 2026-12-06–07 JST, r4 LTS.3 linux/arm64 | Follow-up | Confirmed generated parameter names and collision suffixes, with PROTO and ARRAY SQL rewrites matched across engines. | [Automatic parameterization](../managed-order-limit-20261206.md#automatic-parameter-names-by-type) |
+| 2026-12-07 JST, r4 LTS.3 linux/arm64 | Follow-up | With optimizer version 8, the range SELECT scanned 1,000 / 1,000 / 10 rows across three layouts, and the payload UPDATE committed 2 / 2 / 4 mutation units. Managed replay matched both metrics. | [Optimizer-8 PROFILE schema matrix](../managed-profile-168-20261207.md) |
 
 ## Publication and source context
 
