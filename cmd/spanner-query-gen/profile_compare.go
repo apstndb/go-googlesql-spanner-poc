@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
+	"github.com/apstndb/spanalyzer/plancontract"
 	"github.com/cloudspannerecosystem/memefish"
 	"github.com/cloudspannerecosystem/memefish/ast"
 	"github.com/cloudspannerecosystem/memefish/token"
@@ -49,6 +50,24 @@ type profileScanMetrics struct {
 	ScanType    string          `json:"scan_type,omitempty"`
 	ScannedRows *structpb.Value `json:"scanned_rows"`
 	SeekCount   *structpb.Value `json:"seek_count"`
+	// Access is the structural PLAN reading of this scan node, joined by its
+	// plan node index. It is omitted when the access-path classifier does not
+	// recognize the node.
+	Access *profileScanAccess `json:"access,omitempty"`
+}
+
+// profileScanAccess is derived from the captured PLAN metadata by the same
+// classifier plan-report uses; it is not a measured counter. FullScan reads
+// the node's "Full scan" metadata, which Spanner omits on non-full scans.
+// LeadingEqualityPrefix needs declared key columns, which only schema-pair
+// captures supply; it is omitted whenever it is unknown. The relationship
+// fields are omitted unless the classifier proves them.
+type profileScanAccess struct {
+	FullScan                bool   `json:"full_scan"`
+	LeadingEqualityPrefix   *int64 `json:"leading_equality_prefix,omitempty"`
+	RelationshipHint        string `json:"relationship_hint,omitempty"`
+	SourceIndexScan         *int32 `json:"source_index_scan,omitempty"`
+	PhysicalSourceIndexScan *int32 `json:"physical_source_index_scan,omitempty"`
 }
 type profileMetrics struct {
 	SQLSHA256          string          `json:"sql_sha256"`
@@ -135,6 +154,9 @@ type loadedProfile struct {
 	returning bool
 	// rowsReturned is the queryStats.rows_returned receipt for returning DML.
 	rowsReturned string
+	// scanTargets holds the capturing schema's tables and indexes when known;
+	// it lets the scan access readings use declared key columns.
+	scanTargets []plancontract.ScanTarget
 }
 type profileBind struct {
 	typ  *spannerpb.Type
@@ -147,12 +169,14 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	baseline := fs.String("baseline", "", "baseline PROFILE capture JSON")
 	candidate := fs.String("candidate", "", "candidate PROFILE capture JSON")
 	batch := fs.String("batch", "", "JSON manifest of PROFILE capture pairs")
-	capture := fs.String("capture", "", "JSON workload of PROFILE statement pairs (DML requires --fixture)")
+	capture := fs.String("capture", "", "JSON workload of PROFILE statement pairs (DML requires --fixture, or --database with --rollback-dml)")
 	configPath := fs.String("config", "", "with --cases, query code generation config whose registered targets of --catalog form the schema-pair workload")
 	catalog := fs.String("catalog", "", "with --config and --cases, the Spanner catalog whose DDL --baseline-ddl and --candidate-ddl replace")
 	cases := fs.String("cases", "", "JSON cases naming config targets and their explicit typed-parameter values; an alternative to --capture for --baseline-ddl and --candidate-ddl")
 	database := fs.String("database", "", "Spanner database resource for --capture")
-	fixture := fs.String("fixture", "", "JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs")
+	scanDDL := fs.String("scan-ddl", "", "with --capture and --database, local DDL file whose tables and indexes supply declared keys for the scans' access readings; it is not checked against the database")
+	rollbackDML := fs.Bool("rollback-dml", false, "with --capture and --database, allow INSERT, UPDATE and DELETE pairs: each side runs in its own read-write transaction that is always rolled back, so its row writes are not committed, but it can lock rows and contend with other work until the rollback; the seed and any effects outside the transaction are not attested")
+	fixture := fs.String("fixture", "", "JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows INSERT, UPDATE and DELETE pairs, each rolled back")
 	baselineDDL := fs.String("baseline-ddl", "", "baseline DDL file for --fixture; with --candidate-ddl, runs baselines and candidates on two databases seeded from the same fixture")
 	var candidateDDLs []string
 	fs.Func("candidate-ddl", "candidate DDL file for --fixture; repeat for multiple schema pairs", func(value string) error {
@@ -162,9 +186,10 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 		candidateDDLs = append(candidateDDLs, value)
 		return nil
 	})
-	measureCommitStats := fs.Bool("measure-commit-stats", false, "with --baseline-ddl and --candidate-ddl, commit each UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts")
-	commitStatsPolicy := fs.String("commit-stats-policy", "", "with --measure-commit-stats: strict (default) requires every UPDATE or DELETE pair to execute the same DML on both sides; eligible skips the commit probe of pairs that do not and reports commit_stats null with a reason")
-	optimizerVersion := fs.String("optimizer-version", "", "with --fixture, optimizer version sent with every PROFILE capture and commit probe; defaults to SPANNER_OPTIMIZER_VERSION, then the runtime default")
+	mutationScenarios := fs.String("mutation-scenarios", "", "with --fixture, --baseline-ddl and --candidate-ddl, JSON Mutation API write and delete scenarios; each commits once per schema in a fresh fixture database and reports CommitStats mutation counts; --capture is then optional")
+	measureCommitStats := fs.Bool("measure-commit-stats", false, "with --baseline-ddl and --candidate-ddl, commit each INSERT, UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts")
+	commitStatsPolicy := fs.String("commit-stats-policy", "", "with --measure-commit-stats: strict (default) requires every INSERT, UPDATE or DELETE pair to execute the same DML on both sides; eligible skips the commit probe of pairs that do not and reports commit_stats null with a reason")
+	optimizerVersion := fs.String("optimizer-version", "", "with --fixture or --database, optimizer version sent with every PROFILE capture and commit probe; defaults to SPANNER_OPTIMIZER_VERSION, then the runtime default")
 	runtimeTargets := fs.String("runtime-targets", "", "with --fixture, runtime target registry file for the cold-started Omni; default uses pins bundled with this binary")
 	warmup := fs.Int("warmup", 0, "unreported warmup rounds per --capture pair")
 	repeat := fs.Int("repeat", 1, "measured rounds per --capture pair; even rounds run the candidate first")
@@ -195,16 +220,33 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	if *warmup < 0 || *repeat < 1 {
 		return errors.New("--warmup must be at least 0 and --repeat at least 1")
 	}
-	if err := profileFixtureFlagError(*fixture, *database, workload); err != nil {
+	if *mutationScenarios != "" && (*fixture == "" || *baselineDDL == "" || len(candidateDDLs) == 0) {
+		return errors.New("--mutation-scenarios requires --fixture, --baseline-ddl and --candidate-ddl")
+	}
+	// Mutation scenarios alone are a complete schema-pair workload.
+	seededWorkload := workload
+	if seededWorkload == "" {
+		seededWorkload = *mutationScenarios
+	}
+	if err := profileFixtureFlagError(*fixture, *database, seededWorkload); err != nil {
 		return err
 	}
 	if err := profileSchemaPairFlagError(*fixture, *baselineDDL, len(candidateDDLs) != 0, *measureCommitStats, *commitStatsPolicy); err != nil {
 		return err
 	}
-	if (*optimizerVersion != "" || *runtimeTargets != "") && *fixture == "" {
-		return errors.New("--optimizer-version and --runtime-targets require --capture and --fixture")
+	if *runtimeTargets != "" && *fixture == "" {
+		return errors.New("--runtime-targets requires --capture and --fixture")
 	}
-	if workload != "" {
+	if *optimizerVersion != "" && *fixture == "" && strings.TrimSpace(*database) == "" {
+		return errors.New("--optimizer-version requires --capture with --fixture or --database")
+	}
+	if *rollbackDML && (workload == "" || strings.TrimSpace(*database) == "") {
+		return errors.New("--rollback-dml requires --capture and --database")
+	}
+	if *scanDDL != "" && (workload == "" || strings.TrimSpace(*database) == "") {
+		return errors.New("--scan-ddl requires --capture and --database")
+	}
+	if seededWorkload != "" {
 		if *baseline != "" || *candidate != "" || *batch != "" {
 			return errors.New("--capture cannot be combined with --batch, --baseline, or --candidate")
 		}
@@ -216,7 +258,7 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 		var report profileBatchComparison
 		var err error
 		var optimizer profileOptimizerRequest
-		if *fixture != "" {
+		if *fixture != "" || strings.TrimSpace(*database) != "" {
 			if optimizer, err = resolveProfileOptimizer(*optimizerVersion, os.Getenv); err != nil {
 				return err
 			}
@@ -224,7 +266,7 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 		switch {
 		case *baselineDDL != "":
 			pairReport, err := captureSchemaProfileComparisons(context.Background(), profileSchemaPairOptions{
-				FixturePath: *fixture, WorkloadPath: *capture, BaselineDDL: *baselineDDL,
+				FixturePath: *fixture, WorkloadPath: *capture, BaselineDDL: *baselineDDL, MutationScenariosPath: *mutationScenarios,
 				Schedule: schedule, MeasureCommitStats: *measureCommitStats, CommitStatsPolicy: *commitStatsPolicy,
 				Optimizer: optimizer, RuntimeTargets: *runtimeTargets, Config: profileConfigOptions(*configPath, *catalog, *cases),
 			}, candidateDDLs, defaultProfileSeededDeps())
@@ -237,7 +279,9 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 				FixturePath: *fixture, WorkloadPath: *capture, Schedule: schedule, Optimizer: optimizer, RuntimeTargets: *runtimeTargets,
 			}, defaultProfileSeededDeps())
 		default:
-			report, err = captureAndCompareProfiles(*database, *capture, schedule)
+			report, err = captureAndCompareProfiles(context.Background(), profileDatabaseOptions{
+				Database: *database, WorkloadPath: *capture, Schedule: schedule, Optimizer: optimizer, RollbackDML: *rollbackDML, ScanDDLPath: *scanDDL,
+			}, defaultProfileDatabaseDeps())
 		}
 		if err != nil {
 			return err
@@ -820,6 +864,7 @@ func (p *loadedProfile) metrics() profileMetrics {
 	if p.capture.ExecutionSQL != "" {
 		m.ExecutionSQLSHA256 = planReportDigest(p.capture.ExecutionSQL)
 	}
+	access := profileScanAccessByIndex(profileExecutedSQL(p.capture.SQL, p.capture.ExecutionSQL), p.result.GetStats().GetQueryPlan(), p.scanTargets)
 	for _, n := range p.result.Stats.QueryPlan.PlanNodes {
 		meta := n.GetMetadata().GetFields()
 		if n.GetKind() != spannerpb.PlanNode_RELATIONAL || meta["scan_target"].GetStringValue() == "" {
@@ -827,9 +872,26 @@ func (p *loadedProfile) metrics() profileMetrics {
 		}
 		values := n.GetExecutionStats().GetFields()
 		total := func(k string) *structpb.Value { return profileMetric(values[k].GetStructValue().GetFields()["total"]) }
-		m.Scans = append(m.Scans, profileScanMetrics{Index: n.Index, Target: meta["scan_target"].GetStringValue(), ScanType: meta["scan_type"].GetStringValue(), ScannedRows: total("scanned_rows"), SeekCount: total("Seek Count")})
+		m.Scans = append(m.Scans, profileScanMetrics{Index: n.Index, Target: meta["scan_target"].GetStringValue(), ScanType: meta["scan_type"].GetStringValue(), ScannedRows: total("scanned_rows"), SeekCount: total("Seek Count"), Access: access[n.Index]})
 	}
 	return m
+}
+
+// profileScanAccessByIndex classifies the PLAN's access paths and keys them
+// by scan node index. sql is the executed text; the relationship hints parse
+// it, and an unparseable or opaque statement leaves them absent.
+func profileScanAccessByIndex(sql string, plan *spannerpb.QueryPlan, targets []plancontract.ScanTarget) map[int32]*profileScanAccess {
+	paths := planReportAccessPaths(plan, targets)
+	annotateScanRelationships(sql, plan, paths, targets)
+	out := make(map[int32]*profileScanAccess, len(paths))
+	for _, path := range paths {
+		out[path.ScanIndex] = &profileScanAccess{
+			FullScan: path.FullScan, LeadingEqualityPrefix: path.LeadingEqualityPrefix,
+			RelationshipHint: path.RelationshipHint, SourceIndexScan: path.SourceIndexScan,
+			PhysicalSourceIndexScan: path.PhysicalSourceIndexScan,
+		}
+	}
+	return out
 }
 
 func profileConfigOptions(config, catalog, cases string) *profileConfigInput {

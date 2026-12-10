@@ -16,6 +16,8 @@ import (
 	"cloud.google.com/go/spanner"
 	spannerapi "cloud.google.com/go/spanner/apiv1"
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
+	"github.com/apstndb/spanalyzer"
+	"github.com/apstndb/spanalyzer/plancontract"
 	"github.com/apstndb/spanemuboost"
 	"github.com/cloudspannerecosystem/memefish"
 	"github.com/cloudspannerecosystem/memefish/ast"
@@ -323,6 +325,7 @@ func captureSeededProfiles(ctx context.Context, opts profileSeededOptions, deps 
 	target := profileCaptureTarget{
 		client: db.clients.Client, writer: db.writer, fixtureDigest: fixture.digest,
 		queryOptions: opts.Optimizer.queryOptions(), optimizer: observer,
+		scanTargets: profileDDLScanTargets(fixture.DDL),
 	}
 	report, err = executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, opts.Schedule)
 	// The seed is verified after a failed workload too.
@@ -342,6 +345,17 @@ func captureSeededProfiles(ctx context.Context, opts profileSeededOptions, deps 
 		SHA256: fixture.digest, DDLStatements: len(fixture.DDL), SeedStatements: len(fixture.Seed), SeedCheck: before,
 	}
 	return report, nil
+}
+
+// profileDDLScanTargets lists the tables and indexes the DDL declares. DDL
+// the analyzer catalog cannot model yields no targets; the scan readings then
+// omit the facts that need declared keys instead of failing the capture.
+func profileDDLScanTargets(ddl []string) []plancontract.ScanTarget {
+	catalog, err := spanalyzer.BuildSchemaCatalog("profile", strings.Join(ddl, ";\n"))
+	if err != nil {
+		return nil
+	}
+	return catalogScanTargets(catalog)
 }
 
 // runProfileSeedCheck returns nil without a seed_check.

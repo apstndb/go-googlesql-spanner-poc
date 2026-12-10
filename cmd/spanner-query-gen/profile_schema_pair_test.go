@@ -64,7 +64,7 @@ func TestProfileSchemaPairRejections(t *testing.T) {
 		{"invalid ddl file", []string{"--capture", writes, "--fixture", seed, "--baseline-ddl", bad, "--candidate-ddl", cand}, "", "--baseline-ddl:"},
 		{"emulator host", append([]string{"--capture", writes}, pair...), "localhost:9010", "unset SPANNER_EMULATOR_HOST"},
 		{"measure different dml", append([]string{"--capture", workload([2]string{update, "UPDATE T SET A = A + 2 WHERE Id = @id"}), "--measure-commit-stats"}, pair...), "", "pair 1: --measure-commit-stats requires the same executed DML"},
-		{"measure reads only", append([]string{"--capture", read, "--measure-commit-stats"}, pair...), "", "at least one UPDATE or DELETE pair"},
+		{"measure reads only", append([]string{"--capture", read, "--measure-commit-stats"}, pair...), "", "at least one INSERT, UPDATE or DELETE pair"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SPANNER_EMULATOR_HOST", tc.env)

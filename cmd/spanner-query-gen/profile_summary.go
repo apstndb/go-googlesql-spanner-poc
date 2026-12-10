@@ -14,10 +14,39 @@ import (
 // for baseline and candidate separately. It is derived from the raw samples
 // alone, so a reader can recompute it from the report.
 type profileSampleSummary struct {
-	MeasuredRounds int                `json:"measured_rounds"`
-	Baseline       profileSideSummary `json:"baseline"`
-	Candidate      profileSideSummary `json:"candidate"`
+	MeasuredRounds int `json:"measured_rounds"`
+	// MetricsBasis states that the comparison's top-level baseline and
+	// candidate metrics repeat the first measured round, while this summary
+	// covers every measured round. It is always profileSummaryMetricsBasis.
+	MetricsBasis string             `json:"metrics_basis"`
+	Baseline     profileSideSummary `json:"baseline"`
+	Candidate    profileSideSummary `json:"candidate"`
+	// TimingOverlap compares the two sides' timing ranges.
+	TimingOverlap profileTimingOverlap `json:"timing_overlap"`
 }
+
+const profileSummaryMetricsBasis = "top_level_metrics_first_measured_round_summary_all_measured_rounds"
+
+// profileTimingOverlap reports whether the inclusive [min, max] ranges of
+// the two sides' valid samples intersect. A single valid sample is a point
+// range. The value is null when either side has a missing or invalid sample,
+// or no sample at all, so absent rounds cannot assert disjointness. Overlapping
+// ranges do not show that the timings are equal, and disjoint ranges from a
+// few rounds do not show a significant difference.
+type profileTimingOverlap struct {
+	ElapsedTimeMS *bool `json:"elapsed_time_ms"`
+	CPUTimeMS     *bool `json:"cpu_time_ms"`
+}
+
+// rows_scanned_stability values. A sample whose rows_scanned is missing or
+// invalid makes the side incomplete, even when every valid sample agrees.
+const (
+	profileStabilityStable       = "stable"
+	profileStabilityVaried       = "varied"
+	profileStabilitySingleSample = "single_sample"
+	profileStabilityIncomplete   = "incomplete"
+	profileStabilityUnavailable  = "unavailable"
+)
 
 // profileSideSummary normalizes both timings to milliseconds. rows_scanned
 // is a count and is summarized separately from them. Per-scan seek counts
@@ -26,6 +55,12 @@ type profileSideSummary struct {
 	ElapsedTimeMS profileStatSummary `json:"elapsed_time_ms"`
 	CPUTimeMS     profileStatSummary `json:"cpu_time_ms"`
 	RowsScanned   profileStatSummary `json:"rows_scanned"`
+	// RowsScannedStability is "stable" when at least two samples are valid,
+	// none is missing or invalid, and all are equal; "varied" when they are
+	// complete but differ; "single_sample" for one complete valid sample;
+	// "incomplete" when any sample is missing or invalid while at least one
+	// is valid; and "unavailable" when none is valid.
+	RowsScannedStability string `json:"rows_scanned_stability"`
 }
 
 // profileStatSummary counts each sample once: valid, missing (null in the
@@ -86,47 +121,91 @@ func profileCount(v *structpb.Value) (*big.Rat, bool) {
 	return nil, false
 }
 
-func summarizeProfileSamples(samples []profileSample) *profileSampleSummary {
-	side := func(pick func(profileSample) profileMetrics) profileSideSummary {
-		stat := func(value func(profileMetrics) *structpb.Value, parse func(*structpb.Value) (*big.Rat, bool)) profileStatSummary {
-			var s profileStatSummary
-			var values []*big.Rat
-			for _, sample := range samples {
-				v := value(pick(sample))
-				if v == nil {
-					s.Missing++
-					continue
-				}
-				r, ok := parse(v)
-				if !ok {
-					s.Invalid++
-					continue
-				}
-				values = append(values, r)
-			}
-			s.Valid = len(values)
-			if len(values) == 0 {
-				return s
-			}
-			slices.SortFunc(values, func(a, b *big.Rat) int { return a.Cmp(b) })
-			n := len(values)
-			median := new(big.Rat).Set(values[n/2])
-			if n%2 == 0 {
-				median.Add(median, values[n/2-1]).Quo(median, big.NewRat(2, 1))
-			}
-			s.Min, s.Median, s.Max = profileDecimal(values[0]), profileDecimal(median), profileDecimal(values[n-1])
-			return s
+// profileStatRange holds the exact extremes of a statistic's valid samples;
+// both are nil when no sample is valid. complete is false when any sample
+// was missing or invalid.
+type profileStatRange struct {
+	min, max *big.Rat
+	complete bool
+}
+
+func summarizeProfileStat(samples []profileSample, value func(profileSample) *structpb.Value, parse func(*structpb.Value) (*big.Rat, bool)) (profileStatSummary, profileStatRange) {
+	var s profileStatSummary
+	var values []*big.Rat
+	for _, sample := range samples {
+		v := value(sample)
+		if v == nil {
+			s.Missing++
+			continue
 		}
-		return profileSideSummary{
-			ElapsedTimeMS: stat(func(m profileMetrics) *structpb.Value { return m.ElapsedTime }, profileDurationMS),
-			CPUTimeMS:     stat(func(m profileMetrics) *structpb.Value { return m.CPUTime }, profileDurationMS),
-			RowsScanned:   stat(func(m profileMetrics) *structpb.Value { return m.RowsScanned }, profileCount),
+		r, ok := parse(v)
+		if !ok {
+			s.Invalid++
+			continue
 		}
+		values = append(values, r)
 	}
+	s.Valid = len(values)
+	if len(values) == 0 {
+		return s, profileStatRange{}
+	}
+	slices.SortFunc(values, func(a, b *big.Rat) int { return a.Cmp(b) })
+	n := len(values)
+	median := new(big.Rat).Set(values[n/2])
+	if n%2 == 0 {
+		median.Add(median, values[n/2-1]).Quo(median, big.NewRat(2, 1))
+	}
+	s.Min, s.Median, s.Max = profileDecimal(values[0]), profileDecimal(median), profileDecimal(values[n-1])
+	return s, profileStatRange{min: values[0], max: values[n-1], complete: s.Missing+s.Invalid == 0}
+}
+
+func profileRowsScannedStability(s profileStatSummary, r profileStatRange) string {
+	switch {
+	case s.Valid == 0:
+		return profileStabilityUnavailable
+	case s.Missing+s.Invalid > 0:
+		return profileStabilityIncomplete
+	case s.Valid == 1:
+		return profileStabilitySingleSample
+	case r.min.Cmp(r.max) == 0:
+		return profileStabilityStable
+	}
+	return profileStabilityVaried
+}
+
+// profileRangesOverlap is nil unless both series are complete and non-empty.
+// The ranges are inclusive, so touching endpoints overlap.
+func profileRangesOverlap(a, b profileStatRange) *bool {
+	if a.min == nil || b.min == nil || !a.complete || !b.complete {
+		return nil
+	}
+	overlap := a.min.Cmp(b.max) <= 0 && b.min.Cmp(a.max) <= 0
+	return &overlap
+}
+
+func summarizeProfileSamples(samples []profileSample) *profileSampleSummary {
+	type sideRanges struct{ elapsed, cpu profileStatRange }
+	side := func(pick func(profileSample) profileMetrics) (profileSideSummary, sideRanges) {
+		var out profileSideSummary
+		var ranges sideRanges
+		var rows profileStatRange
+		out.ElapsedTimeMS, ranges.elapsed = summarizeProfileStat(samples, func(s profileSample) *structpb.Value { return pick(s).ElapsedTime }, profileDurationMS)
+		out.CPUTimeMS, ranges.cpu = summarizeProfileStat(samples, func(s profileSample) *structpb.Value { return pick(s).CPUTime }, profileDurationMS)
+		out.RowsScanned, rows = summarizeProfileStat(samples, func(s profileSample) *structpb.Value { return pick(s).RowsScanned }, profileCount)
+		out.RowsScannedStability = profileRowsScannedStability(out.RowsScanned, rows)
+		return out, ranges
+	}
+	baseline, baselineRanges := side(func(s profileSample) profileMetrics { return s.Baseline })
+	candidate, candidateRanges := side(func(s profileSample) profileMetrics { return s.Candidate })
 	return &profileSampleSummary{
 		MeasuredRounds: len(samples),
-		Baseline:       side(func(s profileSample) profileMetrics { return s.Baseline }),
-		Candidate:      side(func(s profileSample) profileMetrics { return s.Candidate }),
+		MetricsBasis:   profileSummaryMetricsBasis,
+		Baseline:       baseline,
+		Candidate:      candidate,
+		TimingOverlap: profileTimingOverlap{
+			ElapsedTimeMS: profileRangesOverlap(baselineRanges.elapsed, candidateRanges.elapsed),
+			CPUTimeMS:     profileRangesOverlap(baselineRanges.cpu, candidateRanges.cpu),
+		},
 	}
 }
 

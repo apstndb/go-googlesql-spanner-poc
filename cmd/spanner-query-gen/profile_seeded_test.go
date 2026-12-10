@@ -89,8 +89,9 @@ func TestProfileCompareFixtureRejections(t *testing.T) {
 		{"fixture without capture", []string{"--fixture", fixture}, "", "--fixture requires --capture"},
 		{"fixture with database", []string{"--fixture", fixture, "--capture", workload(update, update), "--database", "projects/p/instances/i/databases/d"}, "", "mutually exclusive"},
 		{"emulator host", []string{"--fixture", fixture, "--capture", workload(update, update)}, "localhost:9010", "unset SPANNER_EMULATOR_HOST"},
-		{"write without fixture", []string{"--capture", workload(update, update), "--database", "projects/p/instances/i/databases/d"}, "", "UPDATE and DELETE require --fixture"},
-		{"insert", []string{"--fixture", fixture, "--capture", workload("INSERT INTO Logs (Shard, Id, Note) VALUES (3, 1, @note)", update)}, "", "accepts queries, UPDATE and DELETE"},
+		{"write without fixture", []string{"--capture", workload(update, update), "--database", "projects/p/instances/i/databases/d"}, "", "INSERT, UPDATE and DELETE require --fixture"},
+		{"insert mixed with update", []string{"--fixture", fixture, "--capture", workload("INSERT INTO Logs (Shard, Id, Note) VALUES (3, 1, @note)", update)}, "", "pair mixes INSERT and UPDATE statements"},
+		{"ddl not dml", []string{"--fixture", fixture, "--capture", workload("CREATE TABLE X (Id INT64) PRIMARY KEY (Id)", update)}, "", "accepts queries, INSERT, UPDATE and DELETE"},
 		{"mixed pair", []string{"--fixture", fixture, "--capture", workload("SELECT Id FROM Logs WHERE Note=@note", update)}, "", "pair mixes query and UPDATE statements"},
 		{"mixed verbs", []string{"--fixture", fixture, "--capture", workload("DELETE FROM Logs WHERE Note=@note", update)}, "", "pair mixes DELETE and UPDATE statements"},
 	} {

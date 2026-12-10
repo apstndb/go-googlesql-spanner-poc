@@ -125,7 +125,6 @@ func TestProfileConfigPairs(t *testing.T) {
 	for _, tc := range []struct{ name, cases, candidate, want string }{
 		{"unknown target", `{"version":"v1alpha1","cases":[{"case_id":"c","target":"query/Missing","values":{}}]}`, indexed, `target "query/Missing" is not a query or write target of catalog "app"`},
 		{"other catalog", `{"version":"v1alpha1","cases":[{"case_id":"c","target":"query/OtherIds","values":{}}]}`, indexed, `not a query or write target of catalog "app"`},
-		{"insert write", `{"version":"v1alpha1","cases":[{"case_id":"c","target":"write/AddSample","values":{"Id":"9","Seq":"9","Payload":"p"}}]}`, indexed, "accepts queries, UPDATE and DELETE"},
 		{"missing value", `{"version":"v1alpha1","cases":[{"case_id":"c","target":"query/Filtered","values":{"min":"3"}}]}`, indexed, `missing value for parameter "payload" (STRING)`},
 		{"extra value", `{"version":"v1alpha1","cases":[{"case_id":"c","target":"query/Filtered/variant/KG5vbmUp","values":{"min":"3","payload":"p"}}]}`, indexed, `value "payload" is not a bound parameter`},
 		{"wrong value type", `{"version":"v1alpha1","cases":[{"case_id":"c","target":"query/Payload","values":{"seq":17}}]}`, indexed, `invalid typed binding "seq"`},

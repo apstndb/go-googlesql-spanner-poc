@@ -78,6 +78,12 @@ func planReportSchemaScanTargets(schema querygen.QueryCodegenSchema, baseDir str
 	if err != nil {
 		return nil, err
 	}
+	return catalogScanTargets(catalog), nil
+}
+
+// catalogScanTargets lists a catalog's tables and secondary indexes with
+// their declared key columns.
+func catalogScanTargets(catalog *spanalyzer.Catalog) []plancontract.ScanTarget {
 	targets := make([]plancontract.ScanTarget, 0, len(catalog.Tables)+len(catalog.Indexes))
 	for _, table := range catalog.Tables {
 		target := plancontract.ScanTarget{Name: table.Name.String(), Kind: "table", BaseTable: table.Name.String(), KeyColumns: []string{}}
@@ -93,5 +99,5 @@ func planReportSchemaScanTargets(schema querygen.QueryCodegenSchema, baseDir str
 		}
 		targets = append(targets, target)
 	}
-	return targets, nil
+	return targets
 }

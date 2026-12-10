@@ -61,9 +61,12 @@ type profileSchemaPairOptions struct {
 	// Config, when set, replaces WorkloadPath with registered targets and
 	// explicit case values.
 	Config *profileConfigInput
+	// MutationScenariosPath, when set, adds typed Mutation API scenarios.
+	// WorkloadPath may then be empty, which runs no PROFILE pairs.
+	MutationScenariosPath string
 }
 
-// Commit-stats policies. strict requires every UPDATE or DELETE pair to
+// Commit-stats policies. strict requires every INSERT, UPDATE or DELETE pair to
 // execute the same DML on both sides. eligible probes only those pairs and
 // reports the others with a null commit_stats and a skip reason; their
 // rolled-back PROFILE captures still run.
@@ -123,6 +126,7 @@ type preparedProfileSchemaPair struct {
 	configReceipt *profileConfigReceipt
 	skips         []string
 	eligible      int
+	scenarios     []preparedProfileMutationScenario
 }
 
 // prepareProfileSchemaPair validates local inputs before opening a runtime.
@@ -146,7 +150,7 @@ func prepareProfileSchemaPair(opts profileSchemaPairOptions) (preparedProfileSch
 		if pairs, configReceipt, err = profileConfigPairs(*opts.Config, opts.BaselineDDL, opts.CandidateDDL); err != nil {
 			return preparedProfileSchemaPair{}, err
 		}
-	} else {
+	} else if opts.WorkloadPath != "" {
 		data, err := os.ReadFile(opts.WorkloadPath)
 		if err != nil {
 			return preparedProfileSchemaPair{}, err
@@ -155,8 +159,21 @@ func prepareProfileSchemaPair(opts profileSchemaPairOptions) (preparedProfileSch
 			return preparedProfileSchemaPair{}, err
 		}
 	}
+	if len(pairs) == 0 && opts.MutationScenariosPath == "" {
+		return preparedProfileSchemaPair{}, errors.New("schema-pair capture requires --capture, --cases or --mutation-scenarios")
+	}
 	if err := opts.Optimizer.checkHints(pairs); err != nil {
 		return preparedProfileSchemaPair{}, err
+	}
+	var scenarios []preparedProfileMutationScenario
+	if opts.MutationScenariosPath != "" {
+		workload, err := readProfileMutationWorkload(opts.MutationScenariosPath)
+		if err != nil {
+			return preparedProfileSchemaPair{}, err
+		}
+		if scenarios, err = prepareProfileMutationScenarios(workload, ddls); err != nil {
+			return preparedProfileSchemaPair{}, err
+		}
 	}
 	// skips holds the commit-stats skip reason of each pair the eligible
 	// policy does not probe.
@@ -183,11 +200,11 @@ func prepareProfileSchemaPair(opts profileSchemaPairOptions) (preparedProfileSch
 		// Under eligible, a workload whose DML pairs all differ still runs:
 		// every DML comparison reports a null commit_stats and its reason.
 		if writes == 0 {
-			return preparedProfileSchemaPair{}, errors.New("--measure-commit-stats requires at least one UPDATE or DELETE pair")
+			return preparedProfileSchemaPair{}, errors.New("--measure-commit-stats requires at least one INSERT, UPDATE or DELETE pair")
 		}
 	}
 	return preparedProfileSchemaPair{options: opts, fixture: fixture, ddls: ddls, pairs: pairs,
-		configReceipt: configReceipt, skips: skips, eligible: eligible}, nil
+		configReceipt: configReceipt, skips: skips, eligible: eligible, scenarios: scenarios}, nil
 }
 
 // captureSchemaPairProfiles compares two freshly seeded schemas.
@@ -252,6 +269,7 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 		targets[side] = profileCaptureTarget{
 			client: db.clients.Client, writer: db.writer, fixtureDigest: sideReceipts[side].FixtureSHA256,
 			queryOptions: opts.Optimizer.queryOptions(), optimizer: observer,
+			scanTargets: profileDDLScanTargets(ddls[side].statements),
 		}
 	}
 	report, err = executeProfileWorkload(ctx, targets, pairs, opts.Schedule)
@@ -295,6 +313,19 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 			stats.CandidateMinusBaseline = profileCommitDelta(stats.Baseline.MutationCount, stats.Candidate.MutationCount)
 			comparison.CommitStats = stats
 		}
+	}
+	for _, scenario := range prepared.scenarios {
+		result := profileMutationScenarioResult{CaseID: scenario.caseID, Mutations: scenario.count, TypedMutationsSHA256: scenario.digest}
+		probes := [2]*profileCommitProbe{&result.Baseline, &result.Candidate}
+		for side := range probes {
+			count, err := runProfileMutationScenario(ctx, deps, selected.Runtime, ddls[side].statements, fixture, seeds[0], scenario.mutations[side])
+			if err != nil {
+				return report, fmt.Errorf("mutation scenario %s on %s: %w", scenario.caseID, names[side], err)
+			}
+			probes[side].MutationCount = count
+		}
+		result.CandidateMinusBaseline = profileCommitDelta(result.Baseline.MutationCount, result.Candidate.MutationCount)
+		report.MutationScenarios = append(report.MutationScenarios, result)
 	}
 	seed := seeds[0]
 	equal := true
