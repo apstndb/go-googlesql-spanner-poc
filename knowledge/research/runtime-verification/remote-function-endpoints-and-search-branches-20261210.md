@@ -147,3 +147,31 @@ The managed command requires an existing test instance. Each invocation
 creates one database with a fresh ID, stores ownership locally, and drops
 that database before confirming `NotFound`. Replaying managed and Omni
 Remote Functions uses PLAN mode and does not call the fixture endpoints.
+
+## Omni 2026.r6.1 follow-up
+
+The December 10, 2026 JST replay reused the same SQL, seed rows, and
+default optimizer settings on Omni `2026.r6.1` (`linux/arm64`).
+The two dialects each produced 35 observations. Their statuses, DDL,
+result rows, and PLAN JSON matched the corresponding r6 captures.
+[Run receipt](evidence/omni-r61-remote-fts-20261210/receipt.json)
+
+| Case, both dialects | r6.1 observation |
+| --- | --- |
+| Scalar `endpoint` and one- or two-element `endpoints` | The three declarations succeeded and round-tripped through `GetDatabaseDdl`. The two-element array preserved B-before-A order. |
+| Both endpoint options, or neither | `FailedPrecondition` for both declarations |
+| Remote Function PLAN | All six requests per dialect returned `Internal` with an empty description. The probe stopped at PLAN. |
+| Separate search indexes, `OR` | `[1, 2, 3]`. Two `SearchIndexScan` nodes with `Union All` and ID deduplication. |
+| Separate search indexes, `AND` | `InvalidArgument` at PLAN and normal execution |
+| Combined search index, `OR` / `AND` | `[1, 2, 3]` / `[3]`. One `SearchIndexScan` per query. |
+
+All ten successful search PLANs, including the two single-predicate
+controls per dialect, are identical as JSON objects to the corresponding
+managed Spanner PLANs. [GoogleSQL capture](evidence/omni-r61-remote-fts-20261210/omni-r6.1-googlesql.jsonl) ·
+[PostgreSQL capture](evidence/omni-r61-remote-fts-20261210/omni-r6.1-postgresql.jsonl)
+
+To replay, apply the [image patch](evidence/omni-r61-remote-fts-20261210/probe-image.patch)
+to the copy of `probe.go` from the preceding section before building.
+For each dialect, run the same `linux/arm64` Omni command with
+`--backend omni-r6.1`. The patch only updates the pinned image and its
+backend selector.
