@@ -93,6 +93,9 @@ func BuildGoogleSQLCatalogFromSpannerCatalog(schema *Catalog, options ...Analyze
 	if err := out.addRemoteFunctions(); err != nil {
 		return nil, err
 	}
+	if err := out.addSQLFunctions(); err != nil {
+		return nil, err
+	}
 	if err := out.addViews(); err != nil {
 		return nil, err
 	}
@@ -104,6 +107,9 @@ func BuildGoogleSQLCatalogFromSpannerCatalog(schema *Catalog, options ...Analyze
 
 func (c *GoogleSQLCatalog) addRemoteFunctions() error {
 	for _, function := range c.SpannerCatalog.Functions {
+		if function.Definition != "" {
+			continue
+		}
 		returnType, err := c.TypeSpecToGoogleSQLType(function.ReturnType)
 		if err != nil {
 			return fmt.Errorf("function %s result: %w", function.Name, err)
