@@ -529,6 +529,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/remote-function-endpoints-and-search-branches-20261210",
+      "path": "knowledge/research/runtime-verification/remote-function-endpoints-and-search-branches-20261210.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/repository-hardening-20261108",
       "path": "knowledge/research/runtime-verification/repository-hardening-20261108.md",
       "parent_entry_id": "research/runtime-verification/index",
