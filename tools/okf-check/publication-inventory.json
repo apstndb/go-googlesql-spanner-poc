@@ -553,6 +553,12 @@
       "document_kind": "concept"
     },
     {
+      "entry_id": "research/runtime-verification/seek-boundary-controls-20261211",
+      "path": "knowledge/research/runtime-verification/seek-boundary-controls-20261211.md",
+      "parent_entry_id": "research/runtime-verification/index",
+      "document_kind": "concept"
+    },
+    {
       "entry_id": "research/runtime-verification/seek-count-prefix-units-20261129",
       "path": "knowledge/research/runtime-verification/seek-count-prefix-units-20261129.md",
       "parent_entry_id": "research/runtime-verification/index",
