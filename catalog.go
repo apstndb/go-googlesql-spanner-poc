@@ -82,15 +82,29 @@ type ModelColumn struct {
 	Type *TypeSpec
 }
 
+// Function is a schema function: a Spanner remote function
+// (LANGUAGE REMOTE) or a GoogleSQL SQL UDF.
 type Function struct {
 	Name       ObjectName
 	Parameters []*FunctionParameter
+	// ReturnType is the declared RETURNS type. It is nil for a SQL UDF that
+	// omits RETURNS; the GoogleSQL catalog then infers the result type from
+	// Definition.
 	ReturnType *TypeSpec
+	// Definition is the SQL UDF body expression as unparsed by the DDL
+	// parser. An empty Definition is a signature-only Spanner remote function
+	// (LANGUAGE REMOTE), the form Function had before SQL UDF support, so a
+	// Function built with only Name, Parameters and ReturnType still
+	// registers as a remote function.
+	Definition string
 }
 
 type FunctionParameter struct {
 	Name string
 	Type *TypeSpec
+	// Default is the SQL text of the parameter's DEFAULT expression, or
+	// empty when it has none. Only SQL UDF parameters can have one.
+	Default string
 }
 
 type GraphElement struct {
@@ -373,26 +387,52 @@ func (c *Catalog) applyCreateFunction(ddl *ast.CreateFunction) error {
 	if _, ok := c.Functions[key]; ok && !ddl.OrReplace {
 		return fmt.Errorf("function %s already exists", name)
 	}
-	if !strings.EqualFold(ddl.Language, "REMOTE") {
-		return fmt.Errorf("function %s uses unsupported language %q; only Spanner remote functions are supported", name, ddl.Language)
+	remote := strings.EqualFold(ddl.Language, "REMOTE")
+	if !remote && ddl.Language != "" {
+		return fmt.Errorf("function %s uses unsupported language %q; only SQL functions and Spanner remote functions are supported", name, ddl.Language)
 	}
-	if ddl.ReturnType == nil {
-		return fmt.Errorf("function %s has no return type", name)
-	}
-	returnType, err := schemaTypeToTypeSpec(ddl.ReturnType)
-	if err != nil {
-		return fmt.Errorf("function %s return type: %w", name, err)
-	}
-	function := &Function{Name: name, ReturnType: returnType}
-	for _, parameter := range ddl.Params {
-		if parameter.DefaultExpr != nil {
-			return fmt.Errorf("function %s parameter %s has an unsupported default expression", name, parameter.Name.Name)
+	function := &Function{Name: name}
+	if remote {
+		if ddl.ReturnType == nil {
+			return fmt.Errorf("function %s has no return type", name)
 		}
+	} else {
+		if ddl.Definition == nil {
+			return fmt.Errorf("function %s has no AS (expression) body", name)
+		}
+		// Spanner requires a SQL function to live in a named schema; only
+		// the Emulator accepts one in the default schema.
+		if len(name.Parts) < 2 {
+			return fmt.Errorf("SQL function %s must be created in a named schema, for example app.%s", name, name)
+		}
+		if ddl.SqlSecurity != "" && ddl.SqlSecurity != ast.SecurityTypeInvoker {
+			return fmt.Errorf("function %s uses SQL SECURITY %s; SQL functions support only SQL SECURITY INVOKER", name, ddl.SqlSecurity)
+		}
+		if ddl.Determinism != "" || ddl.Options != nil {
+			return fmt.Errorf("function %s: determinism and OPTIONS are supported only for remote functions", name)
+		}
+		function.Definition = ddl.Definition.SQL()
+	}
+	if ddl.ReturnType != nil {
+		returnType, err := schemaTypeToTypeSpec(ddl.ReturnType)
+		if err != nil {
+			return fmt.Errorf("function %s return type: %w", name, err)
+		}
+		function.ReturnType = returnType
+	}
+	for _, parameter := range ddl.Params {
 		typ, err := schemaTypeToTypeSpec(parameter.Type)
 		if err != nil {
 			return fmt.Errorf("function %s parameter %s: %w", name, parameter.Name.Name, err)
 		}
-		function.Parameters = append(function.Parameters, &FunctionParameter{Name: parameter.Name.Name, Type: typ})
+		out := &FunctionParameter{Name: parameter.Name.Name, Type: typ}
+		if parameter.DefaultExpr != nil {
+			if remote {
+				return fmt.Errorf("function %s parameter %s has an unsupported default expression", name, parameter.Name.Name)
+			}
+			out.Default = parameter.DefaultExpr.SQL()
+		}
+		function.Parameters = append(function.Parameters, out)
 	}
 	c.Functions[key] = function
 	return nil

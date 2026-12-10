@@ -13,6 +13,7 @@ For query generation and opt-in runtime collection, see
 tasks live in the [development guide](../../DEVELOPMENT.md).
 
 - [Queries and proto bundles](#queries-and-proto-bundles)
+- [SQL UDFs](#sql-udfs)
 - [Parameters and result schemas](#parameters-and-result-schemas)
 - [Expressions](#expressions)
 - [Built-in metadata catalogs](#built-in-metadata-catalogs)
@@ -53,6 +54,34 @@ flag is repeatable.
 go run ./cmd/spanner-analyzer \
   --sql 'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES'
 ```
+
+## SQL UDFs
+
+`spanner-analyzer` loads Cloud Spanner GoogleSQL scalar SQL user-defined
+functions from `--ddl` (`CREATE FUNCTION`, `CREATE OR REPLACE FUNCTION`, and
+`DROP FUNCTION`, including `SQL SECURITY INVOKER`) and preserves their parameter
+names, literal `DEFAULT` values (including `DEFAULT NULL`), named arguments
+(`arg => value`), and explicit or body-inferred return types.
+
+Define SQL UDFs in a named schema. Save the following DDL as `schema.sql`.
+
+```sql
+CREATE SCHEMA app;
+
+CREATE FUNCTION app.add_offset(x INT64, delta INT64 DEFAULT 4)
+AS (x + delta);
+```
+
+Call the UDF with a named argument. The analyzer infers `total` as `INT64`.
+
+```sh
+go run ./cmd/spanner-analyzer --ddl schema.sql \
+  --sql 'SELECT app.add_offset(x => 10) AS total'
+```
+
+Scalar SQL UDFs can call other scalar SQL UDFs defined in the catalog and
+use scalar subqueries over literals. Unknown callees, dependency cycles,
+and references to tables or views produce errors.
 
 ## Parameters and result schemas
 
