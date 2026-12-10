@@ -40,6 +40,12 @@ type profileBatchComparison struct {
 	Schemas *profileSchemaPairReceipt `json:"schemas,omitempty"`
 	// Config is set when --config and --cases supplied the workload.
 	Config *profileConfigReceipt `json:"config,omitempty"`
+	// MutationScenarios is set by --mutation-scenarios in schema-pair mode.
+	MutationScenarios []profileMutationScenarioResult `json:"mutation_scenarios,omitempty"`
+	// ScanSchema is set when --database used --scan-ddl for scan readings.
+	ScanSchema *profileScanSchemaReceipt `json:"scan_schema,omitempty"`
+	// WriteIsolation is set when --database --rollback-dml captured DML.
+	WriteIsolation *profileWriteIsolation `json:"write_isolation,omitempty"`
 	// ReadTimestamps replaces ReadTimestamp when each side read its own
 	// database.
 	ReadTimestamps *profileSideTimestamps `json:"read_timestamps,omitempty"`

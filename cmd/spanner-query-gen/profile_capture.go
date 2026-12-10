@@ -10,10 +10,16 @@ import (
 	"time"
 
 	"cloud.google.com/go/spanner"
+	spannerapi "cloud.google.com/go/spanner/apiv1"
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
+	"github.com/apstndb/spanalyzer"
+	"github.com/apstndb/spanalyzer/plancontract"
 	"github.com/cloudspannerecosystem/memefish"
 	"github.com/cloudspannerecosystem/memefish/ast"
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -63,34 +69,153 @@ type preparedProfilePair struct {
 	// values and types hold the same bindings for the low-level write path.
 	values map[string]*structpb.Value
 	types  map[string]*spannerpb.Type
-	// dml is UPDATE or DELETE for a write pair and empty for a read pair.
+	// dml is INSERT, UPDATE or DELETE for a write pair and empty for a read
+	// pair.
 	dml string
 }
 
-func captureAndCompareProfiles(database, path string, schedule *profileSchedule) (profileBatchComparison, error) {
-	if strings.TrimSpace(database) == "" {
+// profileDatabaseOptions configures --capture --database.
+type profileDatabaseOptions struct {
+	Database, WorkloadPath string
+	Schedule               *profileSchedule
+	Optimizer              profileOptimizerRequest
+	// RollbackDML admits INSERT, UPDATE and DELETE pairs; every write side
+	// runs in its own transaction that is rolled back.
+	RollbackDML bool
+	// ScanDDLPath, when set, is a local DDL file describing the database. It
+	// supplies declared keys for the scan readings only; nothing checks that
+	// it matches the attached database, and no DDL is read from Spanner.
+	ScanDDLPath string
+}
+
+// profileDatabaseDeps lets tests replace the clients of an attached database.
+// NewWriter returns the rolled-back DML writer and its cleanup.
+type profileDatabaseDeps struct {
+	NewClient func(ctx context.Context, database string) (*spanner.Client, error)
+	NewWriter func(ctx context.Context, database string) (*profileWriter, func() error, error)
+}
+
+func defaultProfileDatabaseDeps() profileDatabaseDeps {
+	return profileDatabaseDeps{
+		NewClient: func(ctx context.Context, database string) (*spanner.Client, error) {
+			return spanner.NewClient(ctx, database)
+		},
+		NewWriter: newProfileDatabaseWriter,
+	}
+}
+
+// newProfileDatabaseWriter opens the low-level client for rolled-back DML
+// PROFILE captures. Unlike spanner.NewClient, the generated apiv1 client does
+// not read SPANNER_EMULATOR_HOST, so the same redirection is applied here to
+// keep both clients on one endpoint.
+func newProfileDatabaseWriter(ctx context.Context, database string) (*profileWriter, func() error, error) {
+	var opts []option.ClientOption
+	if host := os.Getenv("SPANNER_EMULATOR_HOST"); host != "" {
+		host = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(host, "http://"), "https://"), "passthrough:///")
+		opts = append(opts, option.WithEndpoint("passthrough:///"+host),
+			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
+			option.WithoutAuthentication())
+	}
+	api, err := spannerapi.NewClient(ctx, opts...)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Spanner Omni accepts only multiplexed sessions, which also need no
+	// cleanup on the attached database.
+	session, err := api.CreateSession(ctx, &spannerpb.CreateSessionRequest{Database: database, Session: &spannerpb.Session{Multiplexed: true}})
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("create session: %w", err), api.Close())
+	}
+	return &profileWriter{api: api, session: session.GetName()}, api.Close, nil
+}
+
+// profileScanSchemaReceipt identifies the --scan-ddl file. Source is
+// "local_ddl_unverified": the file was not compared with the database.
+type profileScanSchemaReceipt struct {
+	DDLSHA256 string `json:"ddl_sha256"`
+	Source    string `json:"source"`
+}
+
+// profileWriteIsolation describes how an attached-database report isolated
+// its DML PROFILE captures. It is set only when the workload had write pairs.
+type profileWriteIsolation struct {
+	// Mode is "rollback_only": each write side ran in its own read-write
+	// transaction that was rolled back, and nothing was committed.
+	Mode string `json:"mode"`
+	// Locks is "may_hold_until_rollback": the DML can take locks on the
+	// attached database and contend with other work until its rollback. It
+	// states the risk; no lock was observed.
+	Locks string `json:"locks"`
+	// Seed is "unattested": nothing checks that the database held the same
+	// rows for every capture, so captures carry no fixture_sha256.
+	Seed string `json:"seed"`
+	// NontransactionalEffects is "not_attested": the rollback undoes the
+	// statements' row writes, but neither it nor this tool shows that the
+	// user-supplied SQL had no effect outside the transaction.
+	NontransactionalEffects string `json:"nontransactional_effects"`
+}
+
+func captureAndCompareProfiles(ctx context.Context, opts profileDatabaseOptions, deps profileDatabaseDeps) (_ profileBatchComparison, err error) {
+	if strings.TrimSpace(opts.Database) == "" {
 		return profileBatchComparison{}, errors.New("--capture requires --database")
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(opts.WorkloadPath)
 	if err != nil {
 		return profileBatchComparison{}, err
 	}
-	pairs, err := readProfileWorkload(data, false)
+	pairs, err := readProfileWorkload(data, opts.RollbackDML)
 	if err != nil {
 		return profileBatchComparison{}, err
 	}
-	ctx := context.Background()
-	client, err := spanner.NewClient(ctx, database)
+	var scanTargets []plancontract.ScanTarget
+	var scanSchema *profileScanSchemaReceipt
+	if opts.ScanDDLPath != "" {
+		ddl, err := readProfileSchemaDDL("--scan-ddl", opts.ScanDDLPath)
+		if err != nil {
+			return profileBatchComparison{}, err
+		}
+		catalog, err := spanalyzer.BuildSchemaCatalog("profile", strings.Join(ddl.statements, ";\n"))
+		if err != nil {
+			return profileBatchComparison{}, fmt.Errorf("--scan-ddl: %w", err)
+		}
+		scanTargets = catalogScanTargets(catalog)
+		scanSchema = &profileScanSchemaReceipt{DDLSHA256: ddl.digest, Source: "local_ddl_unverified"}
+	}
+	if err := opts.Optimizer.checkHints(pairs); err != nil {
+		return profileBatchComparison{}, err
+	}
+	client, err := deps.NewClient(ctx, opts.Database)
 	if err != nil {
 		return profileBatchComparison{}, err
 	}
 	defer client.Close()
-	target := profileCaptureTarget{client: client}
-	return executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, schedule)
+	observer := newProfileOptimizerObserver(opts.Optimizer)
+	target := profileCaptureTarget{client: client, queryOptions: opts.Optimizer.queryOptions(), optimizer: observer, scanTargets: scanTargets}
+	writes := slices.ContainsFunc(pairs, func(p preparedProfilePair) bool { return p.dml != "" })
+	if writes {
+		writer, closeWriter, err := deps.NewWriter(ctx, opts.Database)
+		if err != nil {
+			return profileBatchComparison{}, fmt.Errorf("open rollback DML writer: %w", err)
+		}
+		defer func() { err = errors.Join(err, closeWriter()) }()
+		writer.options = opts.Optimizer.queryOptions()
+		target.writer = writer
+	}
+	report, err := executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, opts.Schedule)
+	if err != nil {
+		return profileBatchComparison{}, err
+	}
+	report.Optimizer = observer.receipt(false)
+	report.ScanSchema = scanSchema
+	if writes {
+		report.WriteIsolation = &profileWriteIsolation{Mode: "rollback_only", Locks: "may_hold_until_rollback", Seed: "unattested", NontransactionalEffects: "not_attested"}
+	}
+	return report, nil
 }
 
-// readProfileWorkload accepts UPDATE and DELETE pairs only when writes is
-// set, which the seeded --fixture mode does.
+// readProfileWorkload accepts INSERT, UPDATE and DELETE pairs only when
+// writes is set: the seeded --fixture modes, and --database with
+// --rollback-dml.
 func readProfileWorkload(data []byte, writes bool) ([]preparedProfilePair, error) {
 	var workload profileWorkload
 	if err := decodeProfilePairManifest(data, &workload); err != nil {
@@ -155,15 +280,17 @@ func prepareProfilePair(pair profileWorkloadPair, writes bool) (preparedProfileP
 			verb = "UPDATE"
 		case *ast.Delete:
 			verb = "DELETE"
+		case *ast.Insert:
+			verb = "INSERT"
 		}
 		switch {
 		case verb == "" && !isProfileQuery(statements[0]):
 			if writes {
-				return out, errors.New("seeded profile capture accepts queries, UPDATE and DELETE")
+				return out, errors.New("seeded profile capture accepts queries, INSERT, UPDATE and DELETE")
 			}
 			return out, errors.New("profile capture accepts read-only queries")
 		case verb != "" && !writes:
-			return out, errors.New("profile capture accepts read-only queries; UPDATE and DELETE require --fixture")
+			return out, errors.New("profile capture accepts read-only queries; INSERT, UPDATE and DELETE require --fixture, or --database with --rollback-dml")
 		case i == 0:
 			out.dml = verb
 		case verb != out.dml:
@@ -192,6 +319,9 @@ type profileCaptureTarget struct {
 	fixtureDigest string
 	queryOptions  *spannerpb.ExecuteSqlRequest_QueryOptions
 	optimizer     *profileOptimizerObserver
+	// scanTargets, when known, are the target schema's tables and indexes;
+	// every capture from the target carries them for its scan readings.
+	scanTargets []plancontract.ScanTarget
 }
 
 // executeProfileWorkload captures baselines on targets[0] and candidates on
@@ -232,6 +362,7 @@ func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget
 			if err != nil {
 				return nil, err
 			}
+			profile.scanTargets = target.scanTargets
 			if err := target.optimizer.observe(profile); err != nil {
 				return nil, err
 			}

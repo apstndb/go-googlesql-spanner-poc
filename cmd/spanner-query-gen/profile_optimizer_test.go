@@ -236,8 +236,9 @@ func TestProfileOptimizerAndPolicyRejections(t *testing.T) {
 		env  string
 		want string
 	}{
-		{"optimizer without fixture", []string{"--capture", workload(read), "--database", "projects/p/instances/i/databases/d", "--optimizer-version", "8"}, "", "--optimizer-version and --runtime-targets require --capture and --fixture"},
-		{"runtime targets offline", []string{"--baseline", "a.json", "--candidate", "b.json", "--runtime-targets", "targets.json"}, "", "require --capture and --fixture"},
+		{"optimizer offline", []string{"--baseline", "a.json", "--candidate", "b.json", "--optimizer-version", "8"}, "", "--optimizer-version requires --capture with --fixture or --database"},
+		{"runtime targets with database", []string{"--capture", workload(read), "--database", "projects/p/instances/i/databases/d", "--runtime-targets", "targets.json"}, "", "--runtime-targets requires --capture and --fixture"},
+		{"runtime targets offline", []string{"--baseline", "a.json", "--candidate", "b.json", "--runtime-targets", "targets.json"}, "", "--runtime-targets requires --capture and --fixture"},
 		{"invalid optimizer", append([]string{"--capture", workload(read), "--optimizer-version", "8 9"}, pair...), "", "not a valid optimizer version"},
 		{"invalid environment optimizer", append([]string{"--capture", workload(read)}, pair...), "9 9", "SPANNER_OPTIMIZER_VERSION"},
 		{"single hint conflict", []string{"--fixture", single, "--capture", workload([2]string{hinted, update}), "--optimizer-version", "8"}, "", "pair 1: statement hint OPTIMIZER_VERSION=9 conflicts"},
@@ -245,7 +246,7 @@ func TestProfileOptimizerAndPolicyRejections(t *testing.T) {
 		{"policy without measure", append([]string{"--capture", workload(update2(update)), "--commit-stats-policy", "eligible"}, pair...), "", "--commit-stats-policy requires --measure-commit-stats"},
 		{"unknown policy", append([]string{"--capture", workload(update2(update)), "--measure-commit-stats", "--commit-stats-policy", "best_effort"}, pair...), "", `unsupported --commit-stats-policy "best_effort"`},
 		{"strict names the policy", append([]string{"--capture", workload(read, differs), "--measure-commit-stats", "--commit-stats-policy", "strict"}, pair...), "", "pair 2: --measure-commit-stats requires the same executed DML on both sides; use --commit-stats-policy=eligible"},
-		{"eligible reads only", append([]string{"--capture", workload(read), "--measure-commit-stats", "--commit-stats-policy", "eligible"}, pair...), "", "at least one UPDATE or DELETE pair"},
+		{"eligible reads only", append([]string{"--capture", workload(read), "--measure-commit-stats", "--commit-stats-policy", "eligible"}, pair...), "", "at least one INSERT, UPDATE or DELETE pair"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SPANNER_EMULATOR_HOST", "")

@@ -999,27 +999,33 @@ Usage of spanner-query-gen profile-compare:
   -candidate-ddl value
         candidate DDL file for --fixture; repeat for multiple schema pairs
   -capture string
-        JSON workload of PROFILE statement pairs (DML requires --fixture)
+        JSON workload of PROFILE statement pairs (DML requires --fixture, or --database with --rollback-dml)
   -cases string
         JSON cases naming config targets and their explicit typed-parameter values; an alternative to --capture for --baseline-ddl and --candidate-ddl
   -catalog string
         with --config and --cases, the Spanner catalog whose DDL --baseline-ddl and --candidate-ddl replace
   -commit-stats-policy string
-        with --measure-commit-stats: strict (default) requires every UPDATE or DELETE pair to execute the same DML on both sides; eligible skips the commit probe of pairs that do not and reports commit_stats null with a reason
+        with --measure-commit-stats: strict (default) requires every INSERT, UPDATE or DELETE pair to execute the same DML on both sides; eligible skips the commit probe of pairs that do not and reports commit_stats null with a reason
   -config string
         with --cases, query code generation config whose registered targets of --catalog form the schema-pair workload
   -database string
         Spanner database resource for --capture
   -fixture string
-        JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows UPDATE and DELETE pairs
+        JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows INSERT, UPDATE and DELETE pairs, each rolled back
   -measure-commit-stats
-        with --baseline-ddl and --candidate-ddl, commit each UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts
+        with --baseline-ddl and --candidate-ddl, commit each INSERT, UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts
+  -mutation-scenarios string
+        with --fixture, --baseline-ddl and --candidate-ddl, JSON Mutation API write and delete scenarios; each commits once per schema in a fresh fixture database and reports CommitStats mutation counts; --capture is then optional
   -optimizer-version string
-        with --fixture, optimizer version sent with every PROFILE capture and commit probe; defaults to SPANNER_OPTIMIZER_VERSION, then the runtime default
+        with --fixture or --database, optimizer version sent with every PROFILE capture and commit probe; defaults to SPANNER_OPTIMIZER_VERSION, then the runtime default
   -repeat int
         measured rounds per --capture pair; even rounds run the candidate first (default 1)
+  -rollback-dml
+        with --capture and --database, allow INSERT, UPDATE and DELETE pairs: each side runs in its own read-write transaction that is always rolled back, so its row writes are not committed, but it can lock rows and contend with other work until the rollback; the seed and any effects outside the transaction are not attested
   -runtime-targets string
         with --fixture, runtime target registry file for the cold-started Omni; default uses pins bundled with this binary
+  -scan-ddl string
+        with --capture and --database, local DDL file whose tables and indexes supply declared keys for the scans' access readings; it is not checked against the database
   -warmup int
         unreported warmup rounds per --capture pair
 ```
@@ -1108,7 +1114,8 @@ database and compare `PROFILE` results in one command, pass
 ```sh
 go run ./cmd/spanner-query-gen profile-compare \
   --capture workload.json \
-  --database projects/p/instances/i/databases/d
+  --database projects/p/instances/i/databases/d \
+  --optimizer-version 9
 ```
 
 ```json
@@ -1117,32 +1124,36 @@ go run ./cmd/spanner-query-gen profile-compare \
   "pairs": [
     {
       "case_id": "sample_narrow",
-      "baseline_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=_BASE_TABLE} WHERE Seq > @bound ORDER BY Seq",
-      "candidate_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=BySeq} WHERE Seq > @bound ORDER BY Seq",
+      "baseline_sql": "SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=_BASE_TABLE} WHERE Seq > @bound ORDER BY Seq",
+      "candidate_sql": "SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=BySeq} WHERE Seq > @bound ORDER BY Seq",
       "bindings": {"bound": {"type": {"code": "INT64"}, "value": "990"}}
     },
     {
       "case_id": "sample_broad",
-      "baseline_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=_BASE_TABLE} WHERE Seq > @bound ORDER BY Seq",
-      "candidate_sql": "@{OPTIMIZER_VERSION=9} SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=BySeq} WHERE Seq > @bound ORDER BY Seq",
+      "baseline_sql": "SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=_BASE_TABLE} WHERE Seq > @bound ORDER BY Seq",
+      "candidate_sql": "SELECT Id, Seq, Payload FROM SampleItems@{FORCE_INDEX=BySeq} WHERE Seq > @bound ORDER BY Seq",
       "bindings": {"bound": {"type": {"code": "INT64"}, "value": "100"}}
     }
   ]
 }
 ```
 
-- `--capture` runs **read-only GoogleSQL statements** on an existing database
+- By default, `--capture --database` runs **read-only GoogleSQL statements**
   using Application Default Credentials or `SPANNER_EMULATOR_HOST`. Prepare the
   database and seed representative data before running the workload.
-- All pairs in a `--capture` workload share one read-only snapshot, reuse the
-  named typed `bindings` on both sides, and drain full `PROFILE` results
-  into memory. The report includes `read_timestamp` when the client provides it.
+- Read pairs share one read-only snapshot. Both sides of each pair reuse the
+  named typed `bindings` and drain full `PROFILE` results into memory. The report includes `read_timestamp` when the client provides it.
 - Both `--batch` and `--capture` emit `comparisons[]` in input order; if any
   pair fails eligibility or execution, the command suppresses report output and
   identifies the failing pair by its 1-based position. Use the array position
   when repeating a `case_id` in the same manifest.
 - Omitted `seek_count` (`null`) reflects backend omission (unavailable
-  statistics, including some back-join base scans).
+  statistics, including some back-join base scans). The optional
+  `scans[].access` joins PLAN metadata by scan node index. `full_scan` reflects
+  the PLAN metadata. `leading_equality_prefix` uses known key columns. It is
+  absent in saved-capture comparisons and in attached captures without
+  `--scan-ddl`.
+  Relationship hints and source scan indexes appear when classified.
 - Compare saved DML captures with `--batch` or `--baseline` and
   `--candidate`. Only explicit, controlled ordinary
   read-write DML (for example rollback-tested or isolated runs) can safely
@@ -1151,11 +1162,17 @@ go run ./cmd/spanner-query-gen profile-compare \
   from zero. Low-level `ExecuteSql` preserves the stats `oneof`
   (`rowCountExact` or `rowCountLowerBound`). [Go RowIterator](https://pkg.go.dev/cloud.google.com/go/spanner#RowIterator)
 
-### Repeat live PROFILE reads
+#### Attached-database options
 
-Use `--warmup N` (default `0`) and `--repeat N` (default `1`) with `profile-compare --capture` to run repeated live read-only comparisons, for example `spanner-query-gen profile-compare --capture workload.json --database <resource> --warmup 1 --repeat 4`.
+- **`--optimizer-version`:** Passed in `QueryOptions` and recorded in the report's optimizer receipt.
+- **`--rollback-dml`:** Explicitly admits `INSERT`, `UPDATE`, and `DELETE` pairs on an attached database, running each write side in its own transaction that rolls back without committing. Attached database contents remain unattested, and locking, contention, or effects external to the transaction remain possible.
+- **`--scan-ddl`:** Supplies declared keys from a local DDL file. The report records the file digest and leaves its correspondence with the database schema unverified.
 
-- **Execution and snapshot rules:** All warmup and measured rounds for a workload run inside one `ReadOnlyTransaction` snapshot. For each pair, warmups run baseline first and are excluded from reported timings; only measured rounds alternate execution order (`baseline` first on round `1`, `candidate` first on round `2`, and so on). Both warmup and measured pairs require matching query results, and every measured round verifies stable typed results against the first measured round.
+### Repeat live PROFILE captures
+
+Use `--warmup N` (default `0`) and `--repeat N` (default `1`) with `profile-compare --capture` to run repeated live comparisons, for example `spanner-query-gen profile-compare --capture workload.json --database <resource> --warmup 1 --repeat 4`.
+
+- **Execution and snapshot rules:** All reads share a `ReadOnlyTransaction` snapshot per database. Each DML side runs in its own transaction and rolls back during both warmups and measured rounds. For each pair, warmups run baseline first and are excluded from reported timings. Only measured rounds alternate execution order (`baseline` first on round `1`, `candidate` first on round `2`, and so on). Both warmup and measured pairs require matching query results, and every measured round verifies stable typed results against the first measured round.
 - **Statement identity vs. executed hints:** `baseline_sql` and `candidate_sql` identify the compared statements, while optional `baseline_execution_sql` and `candidate_execution_sql` supply the exact SQL sent to Spanner (such as adding a `FORCE_INDEX` hint). Execution SQL shares the same typed `bindings`, requires matching server `query_text`, and reports both `sql_sha256` and `execution_sql_sha256` when supplied.
 - **Report shape and interpretation:** At defaults (`--warmup 0 --repeat 1`), the report keeps its standard JSON shape and baseline-first order. When sampling is enabled, the top-level report adds `schedule` (`{warmup, repeat, order: "alternating_baseline_first"}`) and each comparison adds an ordered `samples` array (`[{round, first, ordered_equal, baseline, candidate}]`, with `elapsed_time` and `cpu_time` when reported), while each comparison’s `baseline` and `candidate` metrics describe the first measured pair. Warmup and alternating order help limit cold-start and order bias; when the backend omits `seek_count`, JSON still emits `null`.
 
@@ -1175,17 +1192,23 @@ summary converts accepted timings to milliseconds. Bare timing numbers and
 unknown units are invalid. `rows_scanned` accepts nonnegative integer counts.
 A measured zero is valid. With no valid samples the three statistics are `null`. For an even
 number of valid observations the median is the average of the middle two.
-The summary excludes warmups. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
+The summary excludes warmups. Each side reports `rows_scanned_stability` as
+`stable`, `varied`, `single_sample`, `incomplete`, or `unavailable`.
+`timing_overlap` tests the two inclusive min/max ranges for CPU and elapsed
+time. A metric is `null` if either series is incomplete or unavailable.
+`metrics_basis` identifies the first measured round as the source of top-level
+metrics and all measured rounds as the basis for the summary. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
 
 A backend-omitted `seek_count` remains `null` in the raw scan metrics.
 
 ### Capture a seeded workload on Omni
 
-Use `--fixture` to profile reads and rollback-isolated `UPDATE` and `DELETE`
-pairs on a dedicated Omni database. The command starts the bundled pinned
+Use `--fixture` to profile reads and rollback-isolated `INSERT`, `UPDATE`, or
+`DELETE` pairs on a dedicated Omni database. The command starts the bundled pinned
 Omni image with Docker, creates a random database, and cleans up both at
 exit. It starts its own container even when an attached endpoint is
-configured. Use `--database` for read-only capture on an existing database.
+configured. See [attached-database options](#attached-database-options)
+for captures on an existing database.
 The two flags are mutually exclusive. A fixture run fails if
 `SPANNER_EMULATOR_HOST` is set, because it could redirect the client.
 
@@ -1280,7 +1303,8 @@ SQL files provide the schemas.
 
 #### Flag and isolation rules
 
-`--baseline-ddl` and `--candidate-ddl` must be passed together and require a `--fixture` and either `--capture` or `--config` with `--cases`. They are mutually exclusive with `--database` (and are rejected when `SPANNER_EMULATOR_HOST` is set). Each schema is applied to its own invocation-owned random database in the same Omni container. `seed_check` verifies that its projected row count and row digest match across both databases before `PROFILE` and remain unchanged per database after the interleaved `PROFILE` rounds (within `seed_check`'s projection). Cleanup is attempted on setup, rollback, seed-check, or probe failure, and report emission requires successful cleanup.
+`--baseline-ddl` and `--candidate-ddl` must be passed together and require a `--fixture` and a workload supplied by `--capture`, `--config` with
+`--cases`, or `--mutation-scenarios`. They are mutually exclusive with `--database` (and are rejected when `SPANNER_EMULATOR_HOST` is set). Each schema is applied to its own invocation-owned random database in the same Omni container. `seed_check` verifies that its projected row count and row digest match across both databases before `PROFILE` and remain unchanged per database after the interleaved `PROFILE` rounds (within `seed_check`'s projection). Cleanup is attempted on setup, rollback, seed-check, or probe failure, and report emission requires successful cleanup.
 
 #### Opt-in commit mutation probe (`--measure-commit-stats`)
 
@@ -1296,7 +1320,62 @@ and the difference are `null`.
 
 #### Commit-stats eligibility (`--commit-stats-policy`)
 
-`--measure-commit-stats` defaults to `strict`, requiring identical executed DML across both sides and equal affected-row counts. Passing `--commit-stats-policy=eligible` skips the commit probe when a DML pair has mismatched executed DML, recording an explicit `null` and a skip reason while still running rollback `PROFILE` and seed checks (including when every DML pair is skipped). Commit probes require at least one UPDATE or DELETE in the workload. Runtime errors still fail the command. Mutation counts quantify committed mutation units and do not measure commit latency.
+`--measure-commit-stats` defaults to `strict`, requiring identical executed DML across both sides and equal affected-row counts. Passing `--commit-stats-policy=eligible` skips the commit probe when a DML pair has mismatched executed DML, recording an explicit `null` and a skip reason while still running rollback `PROFILE` and seed checks (including when every DML pair is skipped). Commit probes require at least one `INSERT`, `UPDATE`, or `DELETE` in the workload. Runtime errors still fail the command. Mutation counts quantify committed mutation units and do not measure commit latency.
+
+#### Compare Mutation API scenarios
+
+In schema-pair mode, `--mutation-scenarios` can accompany `--capture` or replace it. Each Mutation API scenario records its own
+`CommitStats`. Add `--measure-commit-stats` only when the SQL workload also
+contains an eligible DML pair.
+
+```sh
+go run ./cmd/spanner-query-gen profile-compare \
+  --fixture fixture.json \
+  --baseline-ddl baseline.sql \
+  --candidate-ddl candidate.sql \
+  --mutation-scenarios scenarios.json
+```
+
+Example `v1alpha1` mutation scenarios file (`insert` one row and `delete` a key-prefix range in separate scenarios):
+
+```json
+{
+  "version": "v1alpha1",
+  "scenarios": [
+    {
+      "case_id": "insert-parent",
+      "mutations": [
+        {
+          "op": "insert",
+          "table": "Parent",
+          "columns": ["Id", "Name", "Tag", "Note"],
+          "values": [["100", "new", "t", "n"]]
+        }
+      ]
+    },
+    {
+      "case_id": "delete-child-range",
+      "mutations": [
+        {
+          "op": "delete",
+          "table": "Child",
+          "key_set": {
+            "ranges": [{ "start_closed": ["1"], "end_closed": ["3"] }]
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+- Supported `op` values are `insert`, `update`, `insert_or_update`, `replace`, and `delete`. Write ops take `columns` and one or more row arrays in `values`. Use `delete` with a `key_set` of `keys`, `ranges` (`start_closed`/`start_open` and `end_closed`/`end_open`), or `all: true`.
+- Cell values use Spanner REST wire encodings (such as decimal strings for `INT64`) typed by the DDL, and resolved types must match across baseline and candidate schemas. Delete keys also
+  require matching primary key names, types, column order, and ASC/DESC
+  directions. Use an empty array for an unbounded key prefix.
+- All mutations within a scenario share a single commit, and each side, scenario, and candidate receives a fresh seeded database.
+- Range and cascading deletes are separate cases from SQL `DELETE`. Use
+  `CommitStats` to compare the operations used by the workload. When a commit omits `CommitStats`, `mutation_count` (and `candidate_minus_baseline`) remain `null`.
 
 #### Counter and measurement units
 

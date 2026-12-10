@@ -26,16 +26,19 @@ func TestProfileSampleSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"measured_rounds":4,` +
+	const want = `{"measured_rounds":4,"metrics_basis":"top_level_metrics_first_measured_round_summary_all_measured_rounds",` +
 		// Sorted 0.5, 0.75, 1.5, 2000: the even median is (0.75+1.5)/2.
 		`"baseline":{"elapsed_time_ms":{"valid":4,"missing":0,"invalid":0,"min":0.5,"median":1.125,"max":2000},` +
 		`"cpu_time_ms":{"valid":4,"missing":0,"invalid":0,"min":0.25,"median":1,"max":1.25},` +
-		`"rows_scanned":{"valid":4,"missing":0,"invalid":0,"min":10,"median":10.5,"max":12}},` +
+		`"rows_scanned":{"valid":4,"missing":0,"invalid":0,"min":10,"median":10.5,"max":12},"rows_scanned_stability":"varied"},` +
 		// Sorted 1.25, 2, 3: the odd median is the middle value.
 		`"candidate":{"elapsed_time_ms":{"valid":3,"missing":1,"invalid":0,"min":1.25,"median":2,"max":3},` +
 		// Missing and invalid samples are counted, never read as zero.
 		`"cpu_time_ms":{"valid":0,"missing":3,"invalid":1,"min":null,"median":null,"max":null},` +
-		`"rows_scanned":{"valid":3,"missing":1,"invalid":0,"min":900,"median":900,"max":901}}}`
+		`"rows_scanned":{"valid":3,"missing":1,"invalid":0,"min":900,"median":900,"max":901},"rows_scanned_stability":"incomplete"},` +
+		// The candidate misses one elapsed time and has no valid CPU time, so
+		// neither overlap is asserted.
+		`"timing_overlap":{"elapsed_time_ms":null,"cpu_time_ms":null}}`
 	if string(data) != want {
 		t.Fatalf("summary:\n got %s\nwant %s", data, want)
 	}
@@ -106,5 +109,92 @@ func TestProfileSummaryParsing(t *testing.T) {
 		if got != tc.count {
 			t.Errorf("%v: got %q, want %q", tc.value, got, tc.count)
 		}
+	}
+}
+
+func TestProfileSummaryStabilityAndOverlap(t *testing.T) {
+	str := structpb.NewStringValue
+	side := func(elapsed string, rows *structpb.Value) profileMetrics {
+		m := profileMetrics{RowsScanned: rows, CPUTime: str("1 msecs")}
+		if elapsed != "" {
+			m.ElapsedTime = str(elapsed)
+		}
+		return m
+	}
+	boolLabel := func(b *bool) string {
+		if b == nil {
+			return "null"
+		}
+		if *b {
+			return "true"
+		}
+		return "false"
+	}
+	for _, tc := range []struct {
+		name                       string
+		samples                    []profileSample
+		baseline, candidate        string
+		elapsedOverlap, cpuOverlap string
+	}{
+		{
+			// One sample per side: each range is a point, so equal points overlap.
+			name:     "single sample",
+			samples:  []profileSample{{Baseline: side("2 msecs", str("5")), Candidate: side("2 msecs", str("5"))}},
+			baseline: profileStabilitySingleSample, candidate: profileStabilitySingleSample,
+			elapsedOverlap: "true", cpuOverlap: "true",
+		},
+		{
+			// Touching endpoints overlap because the ranges are inclusive.
+			name: "stable and touching",
+			samples: []profileSample{
+				{Baseline: side("1 msecs", str("5")), Candidate: side("3 msecs", str("7"))},
+				{Baseline: side("3 msecs", str("5")), Candidate: side("4 msecs", str("8"))},
+			},
+			baseline: profileStabilityStable, candidate: profileStabilityVaried,
+			elapsedOverlap: "true", cpuOverlap: "true",
+		},
+		{
+			name: "disjoint",
+			samples: []profileSample{
+				{Baseline: side("1 msecs", str("5")), Candidate: side("3.001 msecs", str("5"))},
+				{Baseline: side("3 msecs", str("5")), Candidate: side("4 msecs", str("5"))},
+			},
+			baseline: profileStabilityStable, candidate: profileStabilityStable,
+			elapsedOverlap: "false", cpuOverlap: "true",
+		},
+		{
+			// Malformed and absent counts are never read as zero or as agreement.
+			name: "malformed and missing",
+			samples: []profileSample{
+				{Baseline: side("1 msecs", str("5")), Candidate: side("", nil)},
+				{Baseline: side("1 msecs", str("five")), Candidate: side("bogus", nil)},
+			},
+			baseline: profileStabilityIncomplete, candidate: profileStabilityUnavailable,
+			elapsedOverlap: "null", cpuOverlap: "true",
+		},
+		{
+			// One missing round makes the series incomplete: the remaining
+			// samples would be disjoint, but overlap stays null.
+			name: "incomplete timing",
+			samples: []profileSample{
+				{Baseline: side("1 msecs", str("5")), Candidate: side("9 msecs", str("5"))},
+				{Baseline: side("", str("5")), Candidate: side("9 msecs", str("5"))},
+			},
+			baseline: profileStabilityStable, candidate: profileStabilityStable,
+			elapsedOverlap: "null", cpuOverlap: "true",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := summarizeProfileSamples(tc.samples)
+			if got.Baseline.RowsScannedStability != tc.baseline || got.Candidate.RowsScannedStability != tc.candidate {
+				t.Errorf("stability = %s / %s, want %s / %s", got.Baseline.RowsScannedStability, got.Candidate.RowsScannedStability, tc.baseline, tc.candidate)
+			}
+			if e, c := boolLabel(got.TimingOverlap.ElapsedTimeMS), boolLabel(got.TimingOverlap.CPUTimeMS); e != tc.elapsedOverlap || c != tc.cpuOverlap {
+				t.Errorf("overlap = %s / %s, want %s / %s", e, c, tc.elapsedOverlap, tc.cpuOverlap)
+			}
+			if got.MetricsBasis != profileSummaryMetricsBasis {
+				t.Errorf("metrics_basis = %q", got.MetricsBasis)
+			}
+		})
 	}
 }
