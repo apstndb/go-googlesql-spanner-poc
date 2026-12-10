@@ -93,6 +93,7 @@ observation date.
 | 2026-12-06 JST, GoogleSQL | Recheck | Matched the Omni fixture across 26 profile counts and 81 commit-wait classifications. Replayed request-tag aggregation and checked the updated null-filtered-index, search-index DDL, and DML-statistics guidance. | [Replay and mirror checks](../managed-order-limit-20261206.md) · [Fingerprint follow-up](../managed-order-limit-20261206.md#fingerprint-input-after-automatic-parameterization) |
 | 2026-12-06–07 JST, GoogleSQL | Follow-up | Confirmed generated parameter names and collision suffixes, with PROTO and ARRAY SQL rewrites matched across engines. | [Automatic parameterization](../managed-order-limit-20261206.md#automatic-parameter-names-by-type) |
 | 2026-12-07 11:06–11:08 UTC, GoogleSQL | Follow-up | Optimizer version 8 replay matched Omni on all six PROFILE scan counts and all three CommitStats mutation counts. The dedicated database was deleted and confirmed absent. | [Optimizer-8 PROFILE schema matrix](../managed-profile-168-20261207.md) |
+| 2026-12-10 04:27–04:32 JST, GoogleSQL and PostgreSQL | First coverage | Scalar and array Remote Function endpoints round-tripped. Literal and row-input PLANs used a named TVF. Separate search indexes supported `OR`, and a combined search index supported both `OR` and `AND`. Both disposable databases were confirmed absent after deletion. | [Remote Functions and search](../remote-function-endpoints-and-search-branches-20261210.md) |
 
 ## Publication and source context
 
