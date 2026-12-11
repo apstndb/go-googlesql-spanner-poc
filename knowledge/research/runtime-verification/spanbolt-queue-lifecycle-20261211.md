@@ -26,7 +26,7 @@ sources:
 
 Short-window receives on an initially empty queue and probes right after lease expiration behave differently on SpanBolt 0.7.0 and Cloud Spanner Emulator 1.5.60. On SpanBolt 0.7.0, a 2-second receive opened before an insert returns zero rows because of a 10-second empty rescan, and a probe 0.4 s after lease expiry returns zero rows because of a 2.5-second grace interval. Emulator 1.5.60 delivered one message per trial when the two-second receivers were already open and delivered again after the first lease expired in the 11-second trial. Both engines deliver an already-available message to only one of two concurrent receivers in the tested short window, renew live leases, and remove a message on ACK, with different error or row behavior for superseded and unknown renewal tokens.
 
-The queue comparison ran December 11, 2026, at 18:24:46–18:25:30 JST on SpanBolt 0.7.0 linux/arm64 and Cloud Spanner Emulator 1.5.60 linux/amd64. Each engine used GoogleSQL, four independently created multiplexed gRPC sessions, single-use strong streaming reads, and one fresh row per queue. SpanBolt used its default behavior. Image digests, times, SQL, status, and token-presence flags are in the [paired observations](evidence/spanbolt-queue-lifecycle-20261211/observations.json).
+The queue comparison ran December 11, 2026, at 18:24:46–18:25:30 JST on SpanBolt 0.7.0 linux/arm64 and Cloud Spanner Emulator 1.5.60 linux/amd64. Each engine used GoogleSQL, four independently created multiplexed gRPC sessions, single-use strong streaming reads, and one fresh row per queue. SpanBolt used its default behavior. The arm64 Docker host ran the amd64 Emulator image under emulation. Image digests, times, SQL, status, and token-presence flags are in the [paired observations](evidence/spanbolt-queue-lifecycle-20261211/observations.json).
 
 ## Queue results
 
@@ -72,6 +72,8 @@ _, err := client.Apply(ctx, []*spanner.Mutation{
 })
 ```
 
+The driver emits JSONL with session aliases and token-presence flags. The retained JSON groups events by engine and adds the resolved OCI platform and manifest, Go build metadata, process exit status, and container termination observed in the runtime logs.
+
 Run the exact [Go driver](evidence/spanbolt-queue-lifecycle-20261211/probe.go.txt) from the repository root. These commands reuse the repository's `tools` module with a scratch module file and pin the tested `spanemuboost` revision.
 
 ```sh
@@ -93,7 +95,7 @@ unset SPANNER_EMULATOR_HOST SPANEMUBOOST_ENDPOINT_FILE
 
 ## Other paired SQL features
 
-An earlier, separate [feature run](evidence/spanbolt-queue-lifecycle-20261211/feature-comparison.json) used the same two images. SpanBolt produced a seven-node point-read PLAN and one scanned row in PROFILE. Emulator PROFILE returned the row without a plan or scan counter. Emulator accepted `UPDATE Items SET Status = DEFAULT WHERE Id = 1`, the explicit-return SQL UDF, and the vector index. SpanBolt returned `Unimplemented` for those three operations. On HTML text `<b>hello</b>`, both matched `hello`, and Emulator also matched `b`.
+An earlier, separate [feature run](evidence/spanbolt-queue-lifecycle-20261211/feature-comparison.json) used the same two images. Its evidence includes container lifecycle times, resolved image manifests, and the [feature driver](evidence/spanbolt-queue-lifecycle-20261211/feature-probe.go.txt). SpanBolt produced a seven-node point-read PLAN and one scanned row in PROFILE. For Emulator, the Go SDK's `AnalyzeQuery` returned `Internal: query plan unavailable`. PROFILE returned the row with an empty plan and no scan counter. Emulator accepted `UPDATE Items SET Status = DEFAULT WHERE Id = 1`, the explicit-return SQL UDF, and the vector index. SpanBolt returned `Unimplemented` for those three operations. The inferred-return UDF with a default argument returned `InvalidArgument` on Emulator and `Unimplemented` on SpanBolt. On HTML text `<b>hello</b>`, both matched `hello`, and Emulator also matched `b`.
 
 ```sql
 CREATE TABLE Items (
@@ -108,6 +110,8 @@ CREATE SCHEMA app;
 CREATE FUNCTION app.add_offset(x INT64, delta INT64 DEFAULT 4)
 RETURNS INT64 AS (x + delta);
 SELECT app.add_offset(3);
+CREATE FUNCTION app.inferred_offset(x INT64, delta INT64 DEFAULT 4)
+AS (x + delta);
 
 CREATE TABLE Vectors (
   Id INT64 NOT NULL,
