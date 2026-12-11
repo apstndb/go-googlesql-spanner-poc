@@ -2877,6 +2877,10 @@
     "auto-parameter-types-20261207/array-before-after.sql": "afb7e0ff623507daff61cc4463846a992db0695053e0a5f7193ef213f200c440",
     "auto-parameter-types-20261207/observations.json": "06855af1be10082ce54f9a17950b6529fbe820e98c31f33998bd0b55b34f0e5b",
     "auto-parameter-types-20261207/proto-before-after.sql": "23f090fc8f16bc503d616a57c66736e5e69e916e10a7b6c8b80cc217b88542af",
-    "auto-parameter-types-20261207/type-matrix.tsv": "ffc30c3528f6d293151c887b0aeb08092eba3c0d4e921ce819a57409822db890"
+    "auto-parameter-types-20261207/type-matrix.tsv": "ffc30c3528f6d293151c887b0aeb08092eba3c0d4e921ce819a57409822db890",
+    "spanbolt-queue-lifecycle-20261211/feature-comparison.json": "3f412d5a618dc44e63775faeffdd91f0c2fc3b231b44b3ea3e83f7352e7234ed",
+    "spanbolt-queue-lifecycle-20261211/observations.json": "b1d697c55ebb81edbcf5a8ad3ab8c8365f0dae62097495835d4231d35371a9f0",
+    "spanbolt-queue-lifecycle-20261211/probe.go.txt": "d91ab3d41ef1714923a0cf1797d410e217519a724a96a5b3564627d339bfab5a",
+    "spanbolt-queue-lifecycle-20261211/feature-probe.go.txt": "862afca041566b2f9f27be4e33a4544a10a36797a63d5d6a2f46011631deefb1"
   }
 }
