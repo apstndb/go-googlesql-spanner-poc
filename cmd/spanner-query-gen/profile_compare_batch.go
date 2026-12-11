@@ -49,7 +49,9 @@ type profileBatchComparison struct {
 	// ReadTimestamps replaces ReadTimestamp when each side read its own
 	// database.
 	ReadTimestamps *profileSideTimestamps `json:"read_timestamps,omitempty"`
-	Comparisons    []profileComparison    `json:"comparisons"`
+	// BaselineCapture is set on schema-matrix candidates.
+	BaselineCapture *profileBaselineCaptureReceipt `json:"baseline_capture,omitempty"`
+	Comparisons     []profileComparison            `json:"comparisons"`
 }
 
 func decodeProfilePairManifest(data []byte, manifest any) error {

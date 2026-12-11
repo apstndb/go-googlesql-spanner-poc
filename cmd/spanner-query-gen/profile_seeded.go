@@ -53,6 +53,9 @@ type profileFixtureReceipt struct {
 	DDLStatements  int                      `json:"ddl_statements"`
 	SeedStatements int                      `json:"seed_statements"`
 	SeedCheck      *profileSeedCheckReceipt `json:"seed_check"`
+	// IndexObservation reports the fixture database's index snapshot used
+	// for the scan readings.
+	IndexObservation *profileIndexObservation `json:"index_observation,omitempty"`
 }
 
 type profileSeedCheckReceipt struct {
@@ -157,10 +160,13 @@ func readProfileFixture(path string, externalDDL bool) (preparedProfileFixture, 
 type profileSeededDeps struct {
 	Runtime planReportRuntimeDeps
 	Open    func(ctx context.Context, runtime spanemuboost.RuntimeHandle, ddl, seed []string) (*spanemuboost.Clients, error)
+	// ObserveIndexes reads each fixture database's index snapshot for the
+	// scan readings; nil keeps the DDL-only scan targets.
+	ObserveIndexes profileIndexObserver
 }
 
 func defaultProfileSeededDeps() profileSeededDeps {
-	deps := profileSeededDeps{Runtime: defaultPlanReportRuntimeDeps(), Open: openProfileFixtureClients}
+	deps := profileSeededDeps{Runtime: defaultPlanReportRuntimeDeps(), Open: openProfileFixtureClients, ObserveIndexes: observeSpannerIndexes}
 	// Seeded captures always cold-start the pinned image, even when an
 	// attached endpoint is configured.
 	deps.Runtime.InspectOmniEndpoint = nil
@@ -322,10 +328,11 @@ func captureSeededProfiles(ctx context.Context, opts profileSeededOptions, deps 
 	}
 	observer := newProfileOptimizerObserver(opts.Optimizer)
 	db.writer.options = opts.Optimizer.queryOptions()
+	scanTargets, indexObservation := profileObservedScanTargets(ctx, deps.ObserveIndexes, db.clients.Client, fixture.DDL)
 	target := profileCaptureTarget{
 		client: db.clients.Client, writer: db.writer, fixtureDigest: fixture.digest,
 		queryOptions: opts.Optimizer.queryOptions(), optimizer: observer,
-		scanTargets: profileDDLScanTargets(fixture.DDL),
+		scanTargets: scanTargets,
 	}
 	report, err = executeProfileWorkload(ctx, [2]profileCaptureTarget{target, target}, pairs, opts.Schedule)
 	// The seed is verified after a failed workload too.
@@ -343,6 +350,7 @@ func captureSeededProfiles(ctx context.Context, opts profileSeededOptions, deps 
 	report.Optimizer = observer.receipt(false)
 	report.Fixture = &profileFixtureReceipt{
 		SHA256: fixture.digest, DDLStatements: len(fixture.DDL), SeedStatements: len(fixture.Seed), SeedCheck: before,
+		IndexObservation: indexObservation,
 	}
 	return report, nil
 }
