@@ -414,6 +414,9 @@ func (c *Catalog) applyCreateFunction(ddl *ast.CreateFunction) error {
 		function.Definition = ddl.Definition.SQL()
 	}
 	if ddl.ReturnType != nil {
+		if err := checkFunctionSignatureType(ddl.ReturnType); err != nil {
+			return fmt.Errorf("function %s return type %s: %w", name, ddl.ReturnType.SQL(), err)
+		}
 		returnType, err := schemaTypeToTypeSpec(ddl.ReturnType)
 		if err != nil {
 			return fmt.Errorf("function %s return type: %w", name, err)
@@ -421,6 +424,9 @@ func (c *Catalog) applyCreateFunction(ddl *ast.CreateFunction) error {
 		function.ReturnType = returnType
 	}
 	for _, parameter := range ddl.Params {
+		if err := checkFunctionSignatureType(parameter.Type); err != nil {
+			return fmt.Errorf("function %s parameter %s type %s: %w", name, parameter.Name.Name, parameter.Type.SQL(), err)
+		}
 		typ, err := schemaTypeToTypeSpec(parameter.Type)
 		if err != nil {
 			return fmt.Errorf("function %s parameter %s: %w", name, parameter.Name.Name, err)
@@ -436,6 +442,42 @@ func (c *Catalog) applyCreateFunction(ddl *ast.CreateFunction) error {
 	}
 	c.Functions[key] = function
 	return nil
+}
+
+// checkFunctionSignatureType rejects a type parameter in a function parameter
+// or RETURNS type: a sized STRING or BYTES, or an ARRAY named argument such as
+// vector_length. Spanner function signatures accept only unparameterized
+// types, while table columns may carry these parameters, so the same spelling
+// is valid in one place and invalid in the other. The check runs on the parsed
+// type, before conversion, so the error quotes the parameter as written and
+// fires before the function is registered or its return type is inferred.
+func checkFunctionSignatureType(t ast.SchemaType) error {
+	switch t := parameterizedSchemaType(t).(type) {
+	case *ast.SizedSchemaType:
+		return fmt.Errorf("%s is not allowed in a function signature; use %s", t.SQL(), t.Name)
+	case *ast.ArraySchemaType:
+		return fmt.Errorf("%s is not allowed in a function signature; use ARRAY<%s>", t.SQL(), t.Item.SQL())
+	}
+	return nil
+}
+
+// parameterizedSchemaType returns the first type in t that carries a type
+// parameter: a sized STRING or BYTES, or an ARRAY with named arguments.
+// memefish admits a size directly and as an ARRAY element. STRUCT fields are
+// ast.Type values, which have neither form, so the parser already rejects
+// STRUCT<a STRING(16)> and no STRUCT case is needed here.
+func parameterizedSchemaType(t ast.SchemaType) ast.SchemaType {
+	switch t := t.(type) {
+	case *ast.SizedSchemaType:
+		return t
+	case *ast.ArraySchemaType:
+		if len(t.NamedArgs) > 0 {
+			return t
+		}
+		return parameterizedSchemaType(t.Item)
+	default:
+		return nil
+	}
 }
 
 func modelColumnsFromDDL(columns []*ast.CreateModelColumn) ([]*ModelColumn, error) {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -61,5 +62,48 @@ queries:
 	}
 	if err := run([]string{"check", "--config", configPath}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("check: %v", err)
+	}
+}
+
+// TestRunVetAndGenerateRejectSizedFunctionSignature checks that vet and
+// generate report a sized STRING argument with the function and argument name.
+func TestRunVetAndGenerateRejectSizedFunctionSignature(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "schema.sql"), `CREATE SCHEMA app;
+CREATE TABLE Players (Id INT64 NOT NULL, Name STRING(64)) PRIMARY KEY (Id);
+CREATE FUNCTION app.tag(name STRING(64)) AS (UPPER(name));
+`)
+	configPath := filepath.Join(dir, "querygen.yaml")
+	writeTestFile(t, configPath, `
+version: v1alpha
+go:
+  package: querydemo
+  out: querydemo.sql.go
+catalogs:
+- {name: app, kind: spanner, ddl: schema.sql}
+queries:
+- name: GetPlayer
+  catalog: app
+  kind: sql
+  sql: SELECT p.Id FROM Players AS p WHERE p.Id = @id
+  params:
+  - name: id
+    type: INT64
+  result:
+    struct: PlayerRow
+`)
+	const want = "function app.tag parameter name type STRING(64): STRING(64) is not allowed in a function signature; use STRING"
+	for _, command := range []string{"vet", "generate"} {
+		var stdout, stderr bytes.Buffer
+		err := run([]string{command, "--config", configPath}, &stdout, &stderr)
+		if err == nil {
+			t.Fatalf("%s succeeded, want a signature error", command)
+		}
+		if got := err.Error() + stdout.String() + stderr.String(); !strings.Contains(got, want) {
+			t.Errorf("%s output = %s, want %q", command, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "querydemo.sql.go")); !os.IsNotExist(err) {
+		t.Errorf("generate wrote output despite the schema error: %v", err)
 	}
 }

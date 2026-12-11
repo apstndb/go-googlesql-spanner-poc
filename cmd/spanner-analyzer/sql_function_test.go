@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"cloud.google.com/go/spanner/apiv1/spannerpb"
@@ -49,5 +50,24 @@ func writeSQLFunctionTestFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRunDialectRejectsSizedFunctionSignature reports a sized BYTES return
+// type nested in ARRAY with the function name and the return location.
+func TestRunDialectRejectsSizedFunctionSignature(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "schema.sql")
+	writeSQLFunctionTestFile(t, path, `CREATE SCHEMA app;
+CREATE FUNCTION app.blobs() RETURNS ARRAY<BYTES(MAX)> AS ([b'a']);
+`)
+	ddlPath, ddl, err := readDDL(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = runDialect("spanner", ddlPath, ddl, "SELECT 1 AS v",
+		[]string{"spanner_type"}, "query", "json", nil, nil, nil, nil, nil, defaultGoStructOptionsForTest())
+	const want = "function app.blobs return type ARRAY<BYTES(MAX)>: BYTES(MAX) is not allowed in a function signature; use BYTES"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("runDialect() err = %v, want %q", err, want)
 	}
 }
