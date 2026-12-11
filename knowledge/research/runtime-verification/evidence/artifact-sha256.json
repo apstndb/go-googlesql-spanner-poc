@@ -1,5 +1,5 @@
 {
-  "recorded_on": "2026-12-11",
+  "recorded_on": "2026-12-12",
   "scope": "All regular retained evidence files below this directory, excluding this manifest; hashes are integrity checks, not execution attestations.",
   "files": {
     "singers-mutation-count-managed-20261204/observations.json": "79944cc84fe551ce909d8a8a8c725a77b49f908fc537a6f28b75ada1cc452e7b",
@@ -2895,6 +2895,11 @@
     "spanbolt-queue-lifecycle-20261211/feature-comparison.json": "3f412d5a618dc44e63775faeffdd91f0c2fc3b231b44b3ea3e83f7352e7234ed",
     "spanbolt-queue-lifecycle-20261211/observations.json": "b1d697c55ebb81edbcf5a8ad3ab8c8365f0dae62097495835d4231d35371a9f0",
     "spanbolt-queue-lifecycle-20261211/probe.go.txt": "d91ab3d41ef1714923a0cf1797d410e217519a724a96a5b3564627d339bfab5a",
-    "spanbolt-queue-lifecycle-20261211/feature-probe.go.txt": "862afca041566b2f9f27be4e33a4544a10a36797a63d5d6a2f46011631deefb1"
+    "spanbolt-queue-lifecycle-20261211/feature-probe.go.txt": "862afca041566b2f9f27be4e33a4544a10a36797a63d5d6a2f46011631deefb1",
+    "managed-profile-184-20261212/fixture/dense.json": "2d6e6d84cdd90164b030bba9023358ee7a95342d9bccf4119951513973caff93",
+    "managed-profile-184-20261212/fixture/sparse.json": "03f67d4779cbe2a849f1ca5308c77df0e1c10dff6c28b5137f17a30057bb2950",
+    "managed-profile-184-20261212/fixture/workload.json": "b60ebec82c1696d9f271c570e53ac0191745893495a3b38548b28ad128db544e",
+    "managed-profile-184-20261212/observations.json": "6e0b1046c77636707e5ca708db9a25404af8fa87089f0fa78ce3f0561dc22ead",
+    "managed-profile-184-20261212/probe.go.txt": "ff76bd8016610d894113d2a7a9020d46bd603592c14d3de827a9ba4847e49002"
   }
 }
