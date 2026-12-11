@@ -40,9 +40,16 @@ func applyPlanReportMutationModel(query *planReportQuery, write querygen.QueryCo
 // command-created database. Search/vector accounting remains explicitly unknown
 // in the analyzer; this never invents a backing name from its hexadecimal suffix.
 func (a *spannerPlanReportAnalyzer) ObserveIndexes(ctx context.Context) ([]spanalyzer.MutationCountIndexObservation, error) {
+	return observeSpannerIndexes(ctx, a.clients.Client)
+}
+
+// observeSpannerIndexes reads the regular indexes of client's database, with
+// their key and stored columns, in one read-only snapshot. PLAN reports and
+// PROFILE scan readings share it so that both see the same generated names.
+func observeSpannerIndexes(ctx context.Context, client *spanner.Client) ([]spanalyzer.MutationCountIndexObservation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	tx := a.clients.Client.ReadOnlyTransaction()
+	tx := client.ReadOnlyTransaction()
 	defer tx.Close()
 	var indexes []spanalyzer.MutationCountIndexObservation
 	positions := map[string]int{}

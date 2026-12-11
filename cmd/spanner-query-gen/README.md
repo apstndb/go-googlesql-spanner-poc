@@ -556,7 +556,8 @@ Choose the investigation path that matches the question.
 2. **`PLAN`-only config validation (`vet --plan-only`):** For `PLAN` investigations without generated Go readers, `vet --plan-only` keeps `unnamed-spanner-result-field` and `unsupported-spanner-result-shape` as visible, nonsuppressible warnings while leaving all other `vet` errors strict. Run plain `vet` (and `generate` or `check`) when validating a config for Go reader generation. `plan-report` can acquire structural plans when those reader diagnostics appear.
 3. **SQL extraction fidelity and mixed-script DDL classification:** Preserve honest source provenance without guessing or fabricating clauses such as `ORDER BY 1`:
    - Run `spanner-analyzer --mode classify_sql --sql-file mixed.sql --output json` to separate DDL for `catalogs[].ddl` from DML and queries to inspect individually.
-   - Represent finite sets of allowed application predicates and sort options with `sql_choice` and `orderby_choice`, record open-ended fragments as `unanalysed` source ranges, and split distinct result or DML shapes (including different `INSERT` column lists) into separate query names.
+   - Use `sql_choice` for a finite set of SQL fragments, including identifiers when every variant has the same result row type. Use `orderby_choice` for a fixed set of sort clauses. Mark open-ended fragments as `unanalysed` source ranges. Use separate targets for distinct result shapes or write layouts, including different `INSERT` column lists.
+   - Redirect CLI output to a separate file before adding results to a Markdown note. Preserve the note's YAML frontmatter when incorporating the report.
    - If a source extractor substitutes `ORDER BY 1`, the submitted SQL sorts by the first projection and can add, remove, or alter a `Sort`. Record that substitution and any `unanalysed` ranges before drawing conclusions about the original SQL. [Classify a mixed SQL file](../spanner-analyzer/README.md#classify-a-mixed-sql-file) | [Closed SQL choices](#closed-sql-choices) | [SQL extraction provenance](#sql-extraction-provenance)
 4. **Application-owned mutation commit boundaries and prewrite `SELECT`s:** Per-operation `mutation_counts` depend on schema and row facts, while the application defines which writes share a transaction and commit boundary. Supply a complete transaction to `spanner-analyzer --mode mutation_count --mutation-transaction-file` to analyze that batch, and register any prewrite `SELECT` (executed before buffering a `Mutation`) as its own `plan-report` query target to inspect its scans. [Runnable mutation-count workflow](#runnable-mutation-count-workflow) | [Mutation-count analysis](../../knowledge/concepts/mutation-count-analysis.md)
 
@@ -1168,6 +1169,14 @@ go run ./cmd/spanner-query-gen profile-compare \
 - **`--rollback-dml`:** Explicitly admits `INSERT`, `UPDATE`, and `DELETE` pairs on an attached database, running each write side in its own transaction that rolls back without committing. Attached database contents remain unattested, and locking, contention, or effects external to the transaction remain possible.
 - **`--scan-ddl`:** Supplies declared keys from a local DDL file. The report records the file digest and leaves its correspondence with the database schema unverified.
 
+#### Observed backing-index attribution
+
+Seeded fixture, schema-pair, and `--scan-ddl` attached `PROFILE` captures read `INFORMATION_SCHEMA` in a read-only snapshot and reconcile observed regular and managed backing indexes with declared DDL:
+
+- **Receipts:** Seeded fixtures record `fixture.index_observation`, schema pairs record `schemas.{baseline,candidate}.index_observation`, and attached `--scan-ddl` captures record `scan_schema.index_observation`.
+- **Outcomes & fallback:** `status` is `observed`, `unavailable`, or `rejected`. If the snapshot cannot be read or disagrees with declared DDL, the capture continues with DDL-only targets and records the reason. The snapshot runs in a separate read-only transaction before capture. Attached captures still require `--scan-ddl` for schema attribution.
+- **Observed Omni behavior:** On Omni `2026.r4-lts.3` (optimizer version 9), the matching DDL exposed the first equality key on a foreign-key backing index and linked the base-table back-join to that index scan.
+
 ### Repeat live PROFILE captures
 
 Use `--warmup N` (default `0`) and `--repeat N` (default `1`) with `profile-compare --capture` to run repeated live comparisons, for example `spanner-query-gen profile-compare --capture workload.json --database <resource> --warmup 1 --repeat 4`.
@@ -1444,7 +1453,12 @@ The `cases.json` manifest uses `version: "v1alpha1"` and binds each `case_id` to
 ```
 
 - **Schema and fingerprint linkage:** Keep DDL in `--baseline-ddl` and `--candidate-ddl` (omitting `ddl` from `fixture.json`). Reports cross-link the exact SQL and type/binding fingerprints to `PLAN`.
-- **Single vs multiple candidates:** All local inputs are preflighted before starting a runtime. A single `--candidate-ddl` retains the existing `schema_pair` output shape; repeating `--candidate-ddl` emits `schema_matrix` with candidates in flag order and one full pair report per entry. Each pair cold-starts its own runtime and seeds a fresh baseline. If any pair fails, the command reports the error and emits no matrix.
+
+All local inputs are preflighted before starting Omni. A single `--candidate-ddl` emits a `schema_pair`. Repeating it emits a `schema_matrix` with candidates in flag order on one owned runtime. A failed comparison or cleanup stops the command before it emits a report.
+
+- **Shared baseline reuse:** Candidates with the same prepared baseline schema, seed, statements, and typed bindings reuse the first matching candidate's live baseline captures, seed check, `index_observation`, and cached baseline commit/scenario probes (`baseline_capture.mode: "reused"`, `source_candidate: N`). Each candidate still opens, seeds, and checks its own fresh database.
+- **Timing boundary:** `timing_boundary` records that `live_interleaved` candidates run with a live baseline. Reused candidates compare against the earlier samples from `source_candidate`. Interpret their timing ranges as measurements from separate runs and expect `samples[].first` to be absent.
+- **Work accounting:** `work` reports runtimes, baseline/candidate workload databases, baseline/candidate `PROFILE` executions, and baseline/candidate commit and scenario probes. Probe databases are counted as probes.
 
 ## Closed SQL choices
 

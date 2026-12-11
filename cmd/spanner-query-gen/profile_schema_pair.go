@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"cloud.google.com/go/spanner"
+	"github.com/apstndb/spanalyzer/plancontract"
 	"github.com/apstndb/spanemuboost"
 	"github.com/cloudspannerecosystem/memefish"
 	"google.golang.org/api/iterator"
@@ -24,6 +25,9 @@ type profileSchemaReceipt struct {
 	// fixture combined with this DDL; it is the fixture_sha256 recorded on this
 	// side's captures, so comparisons report fixture_comparison "different".
 	FixtureSHA256 string `json:"fixture_sha256"`
+	// IndexObservation reports this side's index snapshot used for the
+	// scan readings; each side observes only its own database.
+	IndexObservation *profileIndexObservation `json:"index_observation,omitempty"`
 }
 
 type profileSchemaPairReceipt struct {
@@ -217,8 +221,33 @@ func captureSchemaPairProfiles(ctx context.Context, opts profileSchemaPairOption
 }
 
 func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchemaPair, deps profileSeededDeps) (report profileBatchComparison, err error) {
+	selected, err := startOwnedProfileRuntime(deps, prepared.options.RuntimeTargets)
+	if err != nil {
+		return report, err
+	}
+	defer func() {
+		if closeErr := closePlanReportRuntime(selected.Runtime); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close Omni runtime: %w", closeErr))
+		}
+		if err != nil {
+			report = profileBatchComparison{}
+		}
+	}()
+	return runProfileSchemaPair(ctx, prepared, deps, selected, nil, nil)
+}
+
+// runProfileSchemaPair compares two freshly seeded schemas on an already
+// selected runtime. A nil shared baseline runs the pair on its own. With
+// shared, a recording run keeps its baseline captures, seed check and probe
+// counts; a replaying run opens only the candidate database and compares it
+// with those. work, when set, counts what the run executed.
+func runProfileSchemaPair(ctx context.Context, prepared preparedProfileSchemaPair, deps profileSeededDeps, selected planReportRuntimeSelection, shared *profileSharedBaseline, work *profileMatrixWork) (report profileBatchComparison, err error) {
 	opts, fixture, ddls, pairs := prepared.options, prepared.fixture, prepared.ddls, prepared.pairs
 	configReceipt, skips, eligible := prepared.configReceipt, prepared.skips, prepared.eligible
+	if work == nil {
+		work = &profileMatrixWork{}
+	}
+	replay := shared != nil && shared.recording.replaying
 	var receipts profileSchemaPairReceipt
 	sideReceipts := [2]*profileSchemaReceipt{&receipts.Baseline, &receipts.Candidate}
 	for side, ddl := range ddls {
@@ -227,15 +256,7 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 			FixtureSHA256: planReportDigest(fixture.digest + "\x00" + ddl.digest),
 		}
 	}
-
-	selected, err := startOwnedProfileRuntime(deps, opts.RuntimeTargets)
-	if err != nil {
-		return report, err
-	}
 	defer func() {
-		if closeErr := closePlanReportRuntime(selected.Runtime); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close Omni runtime: %w", closeErr))
-		}
 		if err != nil {
 			report = profileBatchComparison{}
 		}
@@ -251,9 +272,16 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 	names := [2]string{"baseline", "candidate"}
 	var seeds [2]*profileSeedCheckReceipt
 	for side := range dbs {
+		if side == 0 && replay {
+			// The replayed baseline ran on a database that was seeded,
+			// checked and dropped by the recording candidate.
+			seeds[0] = shared.seed
+			continue
+		}
 		if dbs[side], err = openProfileSeededDB(ctx, deps, selected.Runtime, ddls[side].statements, fixture.Seed); err != nil {
 			return report, fmt.Errorf("%s: %w", names[side], err)
 		}
+		work.addDatabase(side)
 		if seeds[side], err = runProfileSeedCheck(ctx, dbs[side].clients.Client, fixture); err != nil {
 			return report, fmt.Errorf("%s seed check before the workload: %w", names[side], err)
 		}
@@ -265,16 +293,30 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 	observer := newProfileOptimizerObserver(opts.Optimizer)
 	var targets [2]profileCaptureTarget
 	for side, db := range dbs {
+		if db == nil {
+			targets[side] = profileCaptureTarget{optimizer: observer, baseline: shared.recording}
+			sideReceipts[side].IndexObservation = shared.indexObservation
+			continue
+		}
 		db.writer.options = opts.Optimizer.queryOptions()
+		var scanTargets []plancontract.ScanTarget
+		scanTargets, sideReceipts[side].IndexObservation = profileObservedScanTargets(ctx, deps.ObserveIndexes, db.clients.Client, ddls[side].statements)
 		targets[side] = profileCaptureTarget{
 			client: db.clients.Client, writer: db.writer, fixtureDigest: sideReceipts[side].FixtureSHA256,
 			queryOptions: opts.Optimizer.queryOptions(), optimizer: observer,
-			scanTargets: profileDDLScanTargets(ddls[side].statements),
+			scanTargets: scanTargets,
+		}
+		if side == 0 && shared != nil {
+			targets[side].baseline = shared.recording
 		}
 	}
 	report, err = executeProfileWorkload(ctx, targets, pairs, opts.Schedule)
+	work.addProfiles(replay, pairs, opts.Schedule)
 	// Both seeds are verified after a failed workload too.
 	for side, db := range dbs {
+		if db == nil {
+			continue
+		}
 		if checkErr := verifyProfileSeedAfter(ctx, db.clients.Client, fixture, seeds[side]); checkErr != nil {
 			err = errors.Join(err, fmt.Errorf("%s: %w", names[side], checkErr))
 		}
@@ -282,8 +324,14 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 	if err != nil {
 		return report, err
 	}
+	if shared != nil && !replay {
+		shared.seed, shared.indexObservation = seeds[0], sideReceipts[0].IndexObservation
+	}
 	// Release the PROFILE databases before the commit probes create more.
 	for side, db := range dbs {
+		if db == nil {
+			continue
+		}
 		closeErr := db.close()
 		dbs[side] = nil
 		if closeErr != nil {
@@ -304,30 +352,55 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 			stats := &profileCommitStats{ExecutedSQLSHA256: planReportDigest(executed), AffectedRows: *comparison.AffectedRows}
 			probes := [2]*profileCommitProbe{&stats.Baseline, &stats.Candidate}
 			for side := range probes {
+				key := profileCommitProbeKey(i, executed, pair)
+				if side == 0 && shared != nil {
+					if count, ok := shared.commitCounts[key]; ok {
+						probes[side].MutationCount = count
+						continue
+					}
+				}
 				count, err := runProfileCommitProbe(ctx, deps, selected.Runtime, ddls[side].statements, fixture, pair, executed, stats.AffectedRows, seeds[0], opts.Optimizer)
 				if err != nil {
 					return report, fmt.Errorf("PROFILE workload pair %d commit probe on %s: %w", i+1, names[side], err)
 				}
+				work.addCommitProbe(side)
 				probes[side].MutationCount = count
+				if side == 0 && shared != nil {
+					shared.commitCounts[key] = count
+				}
 			}
 			stats.CandidateMinusBaseline = profileCommitDelta(stats.Baseline.MutationCount, stats.Candidate.MutationCount)
 			comparison.CommitStats = stats
 		}
 	}
-	for _, scenario := range prepared.scenarios {
+	for n, scenario := range prepared.scenarios {
 		result := profileMutationScenarioResult{CaseID: scenario.caseID, Mutations: scenario.count, TypedMutationsSHA256: scenario.digest}
 		probes := [2]*profileCommitProbe{&result.Baseline, &result.Candidate}
 		for side := range probes {
+			// Every candidate reads the same scenarios file against the same
+			// baseline DDL, so position, case and typed signature identify
+			// the baseline commit.
+			key := fmt.Sprintf("%d\x00%s\x00%s", n, scenario.caseID, scenario.digest)
+			if side == 0 && shared != nil {
+				if count, ok := shared.scenarioCounts[key]; ok {
+					probes[side].MutationCount = count
+					continue
+				}
+			}
 			count, err := runProfileMutationScenario(ctx, deps, selected.Runtime, ddls[side].statements, fixture, seeds[0], scenario.mutations[side])
 			if err != nil {
 				return report, fmt.Errorf("mutation scenario %s on %s: %w", scenario.caseID, names[side], err)
 			}
+			work.addScenarioProbe(side)
 			probes[side].MutationCount = count
+			if side == 0 && shared != nil {
+				shared.scenarioCounts[key] = count
+			}
 		}
 		result.CandidateMinusBaseline = profileCommitDelta(result.Baseline.MutationCount, result.Candidate.MutationCount)
 		report.MutationScenarios = append(report.MutationScenarios, result)
 	}
-	seed := seeds[0]
+	seed := *seeds[0]
 	equal := true
 	seed.EqualAcrossSchemas = &equal
 	seed.UnchangedAfterWorkload = true
@@ -337,7 +410,7 @@ func executeProfileSchemaPair(ctx context.Context, prepared preparedProfileSchem
 	report.Optimizer = observer.receipt(eligible > 0)
 	report.Config = configReceipt
 	report.Schemas = &receipts
-	report.Fixture = &profileFixtureReceipt{SHA256: fixture.digest, SeedStatements: len(fixture.Seed), SeedCheck: seed}
+	report.Fixture = &profileFixtureReceipt{SHA256: fixture.digest, SeedStatements: len(fixture.Seed), SeedCheck: &seed}
 	return report, nil
 }
 

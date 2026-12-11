@@ -56,8 +56,11 @@ const profileAlternatingOrder = "alternating_baseline_first"
 // profileSample is one measured round of a pair, in execution order.
 // OrderedEqual is omitted for DML without THEN RETURN, which returns no rows.
 type profileSample struct {
-	Round        int            `json:"round"`
-	First        string         `json:"first"`
+	Round int `json:"round"`
+	// First is the side that ran first in an interleaved round. It is empty
+	// when the baseline was replayed from an earlier candidate, because then
+	// only the candidate ran and the round has no order.
+	First        string         `json:"first,omitempty"`
 	OrderedEqual *bool          `json:"ordered_equal,omitempty"`
 	Baseline     profileMetrics `json:"baseline"`
 	Candidate    profileMetrics `json:"candidate"`
@@ -93,6 +96,9 @@ type profileDatabaseOptions struct {
 type profileDatabaseDeps struct {
 	NewClient func(ctx context.Context, database string) (*spanner.Client, error)
 	NewWriter func(ctx context.Context, database string) (*profileWriter, func() error, error)
+	// ObserveIndexes reads the attached database's index snapshot when
+	// --scan-ddl is set; nil keeps the --scan-ddl targets unrefined.
+	ObserveIndexes profileIndexObserver
 }
 
 func defaultProfileDatabaseDeps() profileDatabaseDeps {
@@ -100,7 +106,8 @@ func defaultProfileDatabaseDeps() profileDatabaseDeps {
 		NewClient: func(ctx context.Context, database string) (*spanner.Client, error) {
 			return spanner.NewClient(ctx, database)
 		},
-		NewWriter: newProfileDatabaseWriter,
+		NewWriter:      newProfileDatabaseWriter,
+		ObserveIndexes: observeSpannerIndexes,
 	}
 }
 
@@ -130,10 +137,13 @@ func newProfileDatabaseWriter(ctx context.Context, database string) (*profileWri
 }
 
 // profileScanSchemaReceipt identifies the --scan-ddl file. Source is
-// "local_ddl_unverified": the file was not compared with the database.
+// "local_ddl_unverified": the file was not compared with the database as a
+// whole. IndexObservation reports whether the attached database's index
+// snapshot reconciled with the file's declared indexes.
 type profileScanSchemaReceipt struct {
-	DDLSHA256 string `json:"ddl_sha256"`
-	Source    string `json:"source"`
+	DDLSHA256        string                   `json:"ddl_sha256"`
+	Source           string                   `json:"source"`
+	IndexObservation *profileIndexObservation `json:"index_observation,omitempty"`
 }
 
 // profileWriteIsolation describes how an attached-database report isolated
@@ -169,6 +179,7 @@ func captureAndCompareProfiles(ctx context.Context, opts profileDatabaseOptions,
 	}
 	var scanTargets []plancontract.ScanTarget
 	var scanSchema *profileScanSchemaReceipt
+	var scanDDL []string
 	if opts.ScanDDLPath != "" {
 		ddl, err := readProfileSchemaDDL("--scan-ddl", opts.ScanDDLPath)
 		if err != nil {
@@ -178,7 +189,7 @@ func captureAndCompareProfiles(ctx context.Context, opts profileDatabaseOptions,
 		if err != nil {
 			return profileBatchComparison{}, fmt.Errorf("--scan-ddl: %w", err)
 		}
-		scanTargets = catalogScanTargets(catalog)
+		scanTargets, scanDDL = catalogScanTargets(catalog), ddl.statements
 		scanSchema = &profileScanSchemaReceipt{DDLSHA256: ddl.digest, Source: "local_ddl_unverified"}
 	}
 	if err := opts.Optimizer.checkHints(pairs); err != nil {
@@ -189,6 +200,11 @@ func captureAndCompareProfiles(ctx context.Context, opts profileDatabaseOptions,
 		return profileBatchComparison{}, err
 	}
 	defer client.Close()
+	if scanSchema != nil && deps.ObserveIndexes != nil {
+		// The snapshot comes from the attached database itself; a failed or
+		// contradicting snapshot keeps the --scan-ddl targets.
+		scanTargets, scanSchema.IndexObservation = profileObservedScanTargets(ctx, deps.ObserveIndexes, client, scanDDL)
+	}
 	observer := newProfileOptimizerObserver(opts.Optimizer)
 	target := profileCaptureTarget{client: client, queryOptions: opts.Optimizer.queryOptions(), optimizer: observer, scanTargets: scanTargets}
 	writes := slices.ContainsFunc(pairs, func(p preparedProfilePair) bool { return p.dml != "" })
@@ -319,6 +335,9 @@ type profileCaptureTarget struct {
 	fixtureDigest string
 	queryOptions  *spannerpb.ExecuteSqlRequest_QueryOptions
 	optimizer     *profileOptimizerObserver
+	// baseline, set only on the baseline target of a schema matrix, records
+	// the live baseline captures or replays them for a later candidate.
+	baseline *profileBaselineRecording
 	// scanTargets, when known, are the target schema's tables and indexes;
 	// every capture from the target carries them for its scan readings.
 	scanTargets []plancontract.ScanTarget
@@ -329,10 +348,19 @@ type profileCaptureTarget struct {
 // both sides use the same client. Write pairs run each side of each round in
 // its own rolled-back transaction.
 func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget, pairs []preparedProfilePair, schedule *profileSchedule) (profileBatchComparison, error) {
+	recording := targets[0].baseline
+	replay := recording != nil && recording.replaying
+	if recording != nil {
+		if err := recording.start(len(pairs)); err != nil {
+			return profileBatchComparison{}, err
+		}
+	}
 	var txs [2]*spanner.ReadOnlyTransaction
-	txs[0] = targets[0].client.ReadOnlyTransaction()
-	defer txs[0].Close()
-	shared := targets[0].client == targets[1].client
+	shared := !replay && targets[0].client == targets[1].client
+	if !replay {
+		txs[0] = targets[0].client.ReadOnlyTransaction()
+		defer txs[0].Close()
+	}
 	if shared {
 		txs[1] = txs[0]
 	} else {
@@ -346,6 +374,18 @@ func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget
 	for i, pair := range pairs {
 		capture := func(side int, sql, execution string) (*loadedProfile, error) {
 			target := targets[side]
+			if side == 0 && replay {
+				profile, err := recording.next(i)
+				if err != nil {
+					return nil, err
+				}
+				// The recorded optimizer version joins this candidate's
+				// receipt, so a mismatch with the candidate still fails.
+				if err := target.optimizer.observe(profile); err != nil {
+					return nil, err
+				}
+				return profile, nil
+			}
 			var profile *loadedProfile
 			var err error
 			if pair.dml != "" {
@@ -366,12 +406,23 @@ func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget
 			if err := target.optimizer.observe(profile); err != nil {
 				return nil, err
 			}
+			if side == 0 && recording != nil {
+				recording.record(i, profile)
+			}
 			return profile, nil
 		}
 		reads = reads || pair.dml == ""
 		comparison, err := captureProfilePair(capture, fmt.Sprintf("PROFILE workload pair %d", i+1), pair, schedule)
 		if err != nil {
 			return profileBatchComparison{}, err
+		}
+		if replay {
+			if err := recording.finish(i); err != nil {
+				return profileBatchComparison{}, err
+			}
+			for n := range comparison.Samples {
+				comparison.Samples[n].First = ""
+			}
 		}
 		report.Comparisons = append(report.Comparisons, comparison)
 	}
@@ -380,8 +431,18 @@ func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget
 	}
 	var timestamps [2]*time.Time
 	for side, tx := range txs {
+		if tx == nil {
+			continue
+		}
 		if timestamp, err := tx.Timestamp(); err == nil {
 			timestamps[side] = &timestamp
+		}
+	}
+	if recording != nil {
+		if replay {
+			timestamps[0] = recording.readTimestamp
+		} else {
+			recording.readTimestamp = timestamps[0]
 		}
 	}
 	if shared {
