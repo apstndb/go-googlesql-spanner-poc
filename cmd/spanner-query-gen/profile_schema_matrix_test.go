@@ -199,3 +199,41 @@ func TestProfileBaselineRecordingReplay(t *testing.T) {
 		t.Fatal("replay did not rewind")
 	}
 }
+
+// Only a baseline with later consumers is recorded, and each recording is
+// dropped after its last consumer.
+func TestProfileBaselineReuseLifetime(t *testing.T) {
+	r := newProfileBaselineReuse([]int{0, 1, 0, 3, 3, 0})
+	type step struct {
+		shared bool
+		mode   string
+		held   int
+	}
+	want := []step{
+		{true, profileBaselineLiveInterleaved, 1},
+		{false, profileBaselineLiveInterleaved, 1},
+		{true, profileBaselineReused, 1},
+		{true, profileBaselineLiveInterleaved, 2},
+		{true, profileBaselineReused, 1},
+		{true, profileBaselineReused, 0},
+	}
+	var first *profileSharedBaseline
+	for i, w := range want {
+		baseline, mode := r.acquire(i)
+		if (baseline != nil) != w.shared || mode != w.mode {
+			t.Fatalf("candidate %d: shared %v mode %q, want %+v", i+1, baseline != nil, mode, w)
+		}
+		if baseline != nil && baseline.recording.replaying != (mode == profileBaselineReused) {
+			t.Fatalf("candidate %d: replaying %v", i+1, baseline.recording.replaying)
+		}
+		if i == 0 {
+			first = baseline
+		} else if r.sources[i] == 0 && baseline != first {
+			t.Fatalf("candidate %d: got a different baseline for source 1", i+1)
+		}
+		r.release(i)
+		if len(r.shared) != w.held {
+			t.Fatalf("after candidate %d: %d baselines held, want %d", i+1, len(r.shared), w.held)
+		}
+	}
+}

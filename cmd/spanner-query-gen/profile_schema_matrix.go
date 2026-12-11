@@ -243,25 +243,61 @@ func captureSchemaProfileComparisons(ctx context.Context, opts profileSchemaPair
 	}()
 	report := profileSchemaMatrixReport{Version: "v1alpha1", Mode: profileSchemaMatrixMode, TimingBoundary: profileSchemaMatrixTimingBoundary,
 		Work: profileMatrixWork{Runtimes: 1}, Candidates: make([]profileBatchComparison, 0, len(pairs))}
-	shared := map[int]*profileSharedBaseline{}
+	baselines := newProfileBaselineReuse(plan.sources)
 	for i, pair := range pairs {
-		source := plan.sources[i]
-		baseline := shared[source]
-		mode := profileBaselineReused
-		if baseline == nil {
-			baseline, mode = newProfileSharedBaseline(), profileBaselineLiveInterleaved
-			shared[source] = baseline
-		}
-		baseline.recording.replaying = mode == profileBaselineReused
+		baseline, mode := baselines.acquire(i)
 		captured, err := runProfileSchemaPair(ctx, pair, deps, selected, baseline, &report.Work)
 		if err != nil {
 			return nil, fmt.Errorf("candidate %d: %w", i+1, err)
 		}
-		captured.BaselineCapture = &profileBaselineCaptureReceipt{Mode: mode, SourceCandidate: source + 1}
+		baselines.release(i)
+		captured.BaselineCapture = &profileBaselineCaptureReceipt{Mode: mode, SourceCandidate: plan.sources[i] + 1}
 		report.Candidates = append(report.Candidates, captured)
 	}
 	if report.Work != plan.work {
 		return nil, fmt.Errorf("schema matrix executed %+v, planned %+v", report.Work, plan.work)
 	}
 	return report, nil
+}
+
+// profileBaselineReuse hands each matrix candidate its shared baseline. A
+// baseline with one consumer is not recorded: its candidate runs the pair on
+// its own, which executes the same work. A recorded baseline, with its raw
+// captured rows and plans, is dropped after its last consumer.
+type profileBaselineReuse struct {
+	sources   []int
+	remaining map[int]int
+	shared    map[int]*profileSharedBaseline
+}
+
+func newProfileBaselineReuse(sources []int) *profileBaselineReuse {
+	r := &profileBaselineReuse{sources: sources, remaining: map[int]int{}, shared: map[int]*profileSharedBaseline{}}
+	for _, source := range sources {
+		r.remaining[source]++
+	}
+	return r
+}
+
+// acquire returns candidate i's shared baseline, nil when nothing reuses it,
+// and its baseline capture mode.
+func (r *profileBaselineReuse) acquire(i int) (*profileSharedBaseline, string) {
+	source := r.sources[i]
+	if baseline := r.shared[source]; baseline != nil {
+		baseline.recording.replaying = true
+		return baseline, profileBaselineReused
+	}
+	if r.remaining[source] == 1 {
+		return nil, profileBaselineLiveInterleaved
+	}
+	baseline := newProfileSharedBaseline()
+	r.shared[source] = baseline
+	return baseline, profileBaselineLiveInterleaved
+}
+
+// release records that candidate i no longer needs its baseline.
+func (r *profileBaselineReuse) release(i int) {
+	source := r.sources[i]
+	if r.remaining[source]--; r.remaining[source] == 0 {
+		delete(r.shared, source)
+	}
 }
