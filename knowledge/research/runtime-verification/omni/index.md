@@ -69,6 +69,7 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-10 JST, r4 LTS.3 and r6 linux/arm64, both dialects | Recheck | r6 round-tripped endpoint DDL in both dialects and returned `Internal` for Remote Function PLANs. LTS.3 produced a named TVF in GoogleSQL and rejected PostgreSQL `LANGUAGE REMOTE`. Separate-index search `OR` succeeded on r6 and was rejected on LTS.3. The combined search index supported both predicates on both versions. | [Remote Functions and search](../remote-function-endpoints-and-search-branches-20261210.md) |
 | 2026-12-10 JST, r6.1 linux/arm64, both dialects | Recheck | All 12 Remote Function PLANs still returned `Internal`. All ten successful full-text PLANs matched managed and r6 captures. | [Omni r6.1 replay](../remote-function-endpoints-and-search-branches-20261210.md#omni-2026r61-follow-up) |
 | 2026-12-11 JST, r4 LTS.3 linux/arm64 | Follow-up | The correlated guard and computed-key controls distinguished plan versions 5 and 9. Seeded measurements separated omitted seeks from measured seeks and confirmed the NULL result boundaries. | [Seek boundary controls](../seek-boundary-controls-20261211.md) |
+| 2026-12-11 JST, r4 LTS.3 linux/arm64 | Follow-up | Reproduced the optimizer-9 matrix at the merged #181 commit and matched managed on observed FK backing-index attribution, measured scans, and commit mutation counts. | [Optimizer-9 PROFILE matrix and FK replay](../managed-profile-181-20261211.md) |
 
 ## Publication and source context
 
