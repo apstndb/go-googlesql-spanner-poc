@@ -1171,11 +1171,11 @@ go run ./cmd/spanner-query-gen profile-compare \
 
 #### Observed backing-index attribution
 
-Seeded fixture, schema-pair, and `--scan-ddl` attached `PROFILE` captures read `INFORMATION_SCHEMA` in a read-only snapshot and reconcile observed regular and managed backing indexes with declared DDL:
+Seeded fixture, schema-pair, and `--scan-ddl` attached `PROFILE` captures read `INFORMATION_SCHEMA` in a separate read-only snapshot and reconcile observed regular and managed backing indexes with declared DDL.
 
-- **Receipts:** Seeded fixtures record `fixture.index_observation`, schema pairs record `schemas.{baseline,candidate}.index_observation`, and attached `--scan-ddl` captures record `scan_schema.index_observation`.
-- **Outcomes & fallback:** `status` is `observed`, `unavailable`, or `rejected`. If the snapshot cannot be read or disagrees with declared DDL, the capture continues with DDL-only targets and records the reason. The snapshot runs in a separate read-only transaction before capture. Attached captures still require `--scan-ddl` for schema attribution.
-- **Observed Omni behavior:** On Omni `2026.r4-lts.3` (optimizer version 9), the matching DDL exposed the first equality key on a foreign-key backing index and linked the base-table back-join to that index scan.
+- **Receipts & reconciled scope:** Seeded fixtures record `fixture.index_observation` and schema pairs record `schemas.{baseline,candidate}.index_observation`, reconciling against the whole database. Attached `--scan-ddl` captures record `scan_schema.index_observation` with `scope: "scan_ddl_tables"` and filter the observed snapshot locally to the fully qualified, case-insensitive table names declared in `--scan-ddl`. `indexes` and `managed` count in-scope indexes on those declared tables, while `ignored_indexes` and `ignored_managed` count regular and managed indexes on other tables in the attached database (`--scan-ddl` correspondence to the rest of the database remains unverified).
+- **Outcomes & fallback:** `status` is `observed`, `unavailable`, or `rejected`. If the snapshot cannot be read or disagrees with a declared index on an included table, the capture continues with DDL-only targets and records the reason. Attached captures still require `--scan-ddl` for schema attribution. Omitting `--scan-ddl` leaves no `index_observation` receipt.
+- **Observed Omni behavior:** On Omni `2026.r4-lts.3` (optimizer version 9), matching partial `--scan-ddl` exposed `leading_equality_prefix: 1` on a foreign-key backing index and linked the base-table back-join (`source_index_scan: 6`) even when an unrelated table and index existed in the attached database (`ignored_indexes: 1`, `ignored_managed: 0`).
 
 ### Repeat live PROFILE captures
 

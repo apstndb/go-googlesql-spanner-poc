@@ -31,10 +31,17 @@ type profileIndexObservation struct {
 	Source string `json:"source"`
 	// Indexes counts the regular indexes in the snapshot; Managed counts
 	// those Spanner manages, such as foreign-key backing indexes.
-	Indexes    *int   `json:"indexes,omitempty"`
-	Managed    *int   `json:"managed,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Limitation string `json:"limitation"`
+	Indexes *int `json:"indexes,omitempty"`
+	Managed *int `json:"managed,omitempty"`
+	// Scope is set when only part of the snapshot was reconciled. With
+	// scan_ddl_tables, Indexes and Managed count the indexes on tables the
+	// local DDL declares, and IgnoredIndexes and IgnoredManaged count those on
+	// other tables of the attached database.
+	Scope          string `json:"scope,omitempty"`
+	IgnoredIndexes *int   `json:"ignored_indexes,omitempty"`
+	IgnoredManaged *int   `json:"ignored_managed,omitempty"`
+	Error          string `json:"error,omitempty"`
+	Limitation     string `json:"limitation"`
 }
 
 // profileIndexObserver reads the regular indexes of one database.
@@ -54,6 +61,50 @@ func profileObservedScanTargets(ctx context.Context, observe profileIndexObserve
 	}
 	observed, err := observe(ctx, client)
 	return mergeProfileObservedIndexes(ddl, observed, err)
+}
+
+// profileIndexScopeScanDDLTables limits an attached database's snapshot to
+// the tables its local --scan-ddl declares.
+const profileIndexScopeScanDDLTables = "scan_ddl_tables"
+
+// profileScopedObservedScanTargets is profileObservedScanTargets for an
+// attached database, which can hold tables that --scan-ddl does not declare.
+// It reconciles only the snapshot rows on declared tables, so an index on an
+// undeclared table neither rejects the observation nor adds a target, while
+// a declared index that is missing or disagrees on a declared table still
+// rejects it. Owned fixture databases, plan-report and mutation estimation
+// keep reconciling the whole snapshot.
+func profileScopedObservedScanTargets(ctx context.Context, observe profileIndexObserver, client *spanner.Client, ddl []string) ([]plancontract.ScanTarget, *profileIndexObservation) {
+	declared := profileDDLScanTargets(ddl)
+	if observe == nil || declared == nil {
+		return declared, nil
+	}
+	tables := map[string]bool{}
+	for _, target := range declared {
+		if target.Kind == "table" {
+			tables[strings.ToLower(target.Name)] = true
+		}
+	}
+	observed, err := observe(ctx, client)
+	var inScope []spanalyzer.MutationCountIndexObservation
+	ignored, ignoredManaged := 0, 0
+	for _, index := range observed {
+		switch {
+		case tables[strings.ToLower(index.Table)]:
+			inScope = append(inScope, index)
+		case index.Type != "PRIMARY_KEY":
+			ignored++
+			if index.Managed {
+				ignoredManaged++
+			}
+		}
+	}
+	targets, receipt := mergeProfileObservedIndexes(ddl, inScope, err)
+	receipt.Scope = profileIndexScopeScanDDLTables
+	if err == nil {
+		receipt.IgnoredIndexes, receipt.IgnoredManaged = &ignored, &ignoredManaged
+	}
+	return targets, receipt
 }
 
 // mergeProfileObservedIndexes reconciles DDL with an index snapshot the way
