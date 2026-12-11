@@ -37,6 +37,14 @@ type profileSchemaMatrixReport struct {
 	Candidates []profileBatchComparison `json:"candidates"`
 }
 
+// profileMatrixCandidateReceipt identifies a schema-matrix candidate by its
+// one-based position in --candidate-ddl order and its DDL digest, never by
+// its file path.
+type profileMatrixCandidateReceipt struct {
+	Ordinal   int    `json:"ordinal"`
+	DDLSHA256 string `json:"ddl_sha256"`
+}
+
 // profileBaselineCaptureReceipt says where a matrix candidate's baseline
 // captures came from. SourceCandidate is 1-based.
 type profileBaselineCaptureReceipt struct {
@@ -219,15 +227,10 @@ func captureSchemaProfileComparisons(ctx context.Context, opts profileSchemaPair
 		opts.CandidateDDL = candidates[0]
 		return captureSchemaPairProfiles(ctx, opts, deps)
 	}
-	pairs := make([]preparedProfileSchemaPair, len(candidates))
-	for i, candidate := range candidates {
-		opts.CandidateDDL = candidate
-		pairs[i], err = prepareProfileSchemaPair(opts)
-		if err != nil {
-			return nil, fmt.Errorf("candidate %d: %w", i+1, err)
-		}
+	pairs, err := prepareSchemaProfileComparisons(opts, candidates)
+	if err != nil {
+		return nil, err
 	}
-	plan := planProfileSchemaMatrix(pairs)
 	selected, err := startOwnedProfileRuntime(deps, opts.RuntimeTargets)
 	if err != nil {
 		return nil, err
@@ -241,6 +244,38 @@ func captureSchemaProfileComparisons(ctx context.Context, opts profileSchemaPair
 			result = nil
 		}
 	}()
+	return runSchemaProfileComparisons(ctx, pairs, deps, selected)
+}
+
+// prepareSchemaProfileComparisons prepares one schema pair per candidate
+// without touching a runtime.
+func prepareSchemaProfileComparisons(opts profileSchemaPairOptions, candidates []string) ([]preparedProfileSchemaPair, error) {
+	pairs := make([]preparedProfileSchemaPair, len(candidates))
+	for i, candidate := range candidates {
+		opts.CandidateDDL = candidate
+		var err error
+		if pairs[i], err = prepareProfileSchemaPair(opts); err != nil {
+			if len(candidates) == 1 {
+				return nil, err
+			}
+			return nil, fmt.Errorf("candidate %d: %w", i+1, err)
+		}
+	}
+	return pairs, nil
+}
+
+// runSchemaProfileComparisons runs prepared candidates on an already
+// selected runtime: one candidate as a schema_pair report, several as a
+// schema_matrix.
+func runSchemaProfileComparisons(ctx context.Context, pairs []preparedProfileSchemaPair, deps profileSeededDeps, selected planReportRuntimeSelection) (any, error) {
+	if len(pairs) == 1 {
+		report, err := runProfileSchemaPair(ctx, pairs[0], deps, selected, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		return report, nil
+	}
+	plan := planProfileSchemaMatrix(pairs)
 	report := profileSchemaMatrixReport{Version: "v1alpha1", Mode: profileSchemaMatrixMode, TimingBoundary: profileSchemaMatrixTimingBoundary,
 		Work: profileMatrixWork{Runtimes: 1}, Candidates: make([]profileBatchComparison, 0, len(pairs))}
 	baselines := newProfileBaselineReuse(plan.sources)
@@ -251,6 +286,7 @@ func captureSchemaProfileComparisons(ctx context.Context, opts profileSchemaPair
 			return nil, fmt.Errorf("candidate %d: %w", i+1, err)
 		}
 		baselines.release(i)
+		captured.MatrixCandidate = &profileMatrixCandidateReceipt{Ordinal: i + 1, DDLSHA256: pair.ddls[1].digest}
 		captured.BaselineCapture = &profileBaselineCaptureReceipt{Mode: mode, SourceCandidate: plan.sources[i] + 1}
 		report.Candidates = append(report.Candidates, captured)
 	}

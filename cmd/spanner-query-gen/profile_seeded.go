@@ -290,19 +290,8 @@ func captureSeededProfiles(ctx context.Context, opts profileSeededOptions, deps 
 	if err := checkNoEmulatorHost(); err != nil {
 		return report, err
 	}
-	fixture, err := readProfileFixture(opts.FixturePath, false)
+	prepared, err := prepareSeededProfiles(opts)
 	if err != nil {
-		return report, err
-	}
-	data, err := os.ReadFile(opts.WorkloadPath)
-	if err != nil {
-		return report, err
-	}
-	pairs, err := readProfileWorkload(data, true)
-	if err != nil {
-		return report, err
-	}
-	if err := opts.Optimizer.checkHints(pairs); err != nil {
 		return report, err
 	}
 	selected, err := startOwnedProfileRuntime(deps, opts.RuntimeTargets)
@@ -313,6 +302,47 @@ func captureSeededProfiles(ctx context.Context, opts profileSeededOptions, deps 
 		if closeErr := closePlanReportRuntime(selected.Runtime); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close Omni runtime: %w", closeErr))
 		}
+		if err != nil {
+			report = profileBatchComparison{}
+		}
+	}()
+	return runSeededProfiles(ctx, prepared, deps, selected)
+}
+
+// preparedSeededProfiles is a single-fixture seeded capture whose local
+// inputs have been read and checked.
+type preparedSeededProfiles struct {
+	options profileSeededOptions
+	fixture preparedProfileFixture
+	pairs   []preparedProfilePair
+}
+
+// prepareSeededProfiles reads and checks the fixture and workload without
+// touching a runtime.
+func prepareSeededProfiles(opts profileSeededOptions) (preparedSeededProfiles, error) {
+	fixture, err := readProfileFixture(opts.FixturePath, false)
+	if err != nil {
+		return preparedSeededProfiles{}, err
+	}
+	data, err := os.ReadFile(opts.WorkloadPath)
+	if err != nil {
+		return preparedSeededProfiles{}, err
+	}
+	pairs, err := readProfileWorkload(data, true)
+	if err != nil {
+		return preparedSeededProfiles{}, err
+	}
+	if err := opts.Optimizer.checkHints(pairs); err != nil {
+		return preparedSeededProfiles{}, err
+	}
+	return preparedSeededProfiles{options: opts, fixture: fixture, pairs: pairs}, nil
+}
+
+// runSeededProfiles runs a prepared capture on its own fixture database on an
+// already selected runtime, and drops the database before it returns.
+func runSeededProfiles(ctx context.Context, prepared preparedSeededProfiles, deps profileSeededDeps, selected planReportRuntimeSelection) (report profileBatchComparison, err error) {
+	opts, fixture, pairs := prepared.options, prepared.fixture, prepared.pairs
+	defer func() {
 		if err != nil {
 			report = profileBatchComparison{}
 		}

@@ -174,9 +174,16 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	catalog := fs.String("catalog", "", "with --config and --cases, the Spanner catalog whose DDL --baseline-ddl and --candidate-ddl replace")
 	cases := fs.String("cases", "", "JSON cases naming config targets and their explicit typed-parameter values; an alternative to --capture for --baseline-ddl and --candidate-ddl")
 	database := fs.String("database", "", "Spanner database resource for --capture")
-	scanDDL := fs.String("scan-ddl", "", "with --capture and --database, local DDL file whose tables and indexes supply declared keys for the scans' access readings; it is not checked against the database")
+	scanDDL := fs.String("scan-ddl", "", "with --capture and --database, local DDL file whose tables and indexes supply declared keys for the scans' access readings; when the database's INFORMATION_SCHEMA index snapshot is readable, the indexes on the tables it declares are checked against that snapshot; it does not certify the database's full schema")
 	rollbackDML := fs.Bool("rollback-dml", false, "with --capture and --database, allow INSERT, UPDATE and DELETE pairs: each side runs in its own read-write transaction that is always rolled back, so its row writes are not committed, but it can lock rows and contend with other work until the rollback; the seed and any effects outside the transaction are not attested")
-	fixture := fs.String("fixture", "", "JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows INSERT, UPDATE and DELETE pairs, each rolled back")
+	var fixtures []string
+	fs.Func("fixture", "JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows INSERT, UPDATE and DELETE pairs, each rolled back; repeat to run the same workload on several seeded data sets on one runtime", func(value string) error {
+		if strings.TrimSpace(value) == "" {
+			return errors.New("fixture path is empty")
+		}
+		fixtures = append(fixtures, value)
+		return nil
+	})
 	baselineDDL := fs.String("baseline-ddl", "", "baseline DDL file for --fixture; with --candidate-ddl, runs baselines and candidates on two databases seeded from the same fixture")
 	var candidateDDLs []string
 	fs.Func("candidate-ddl", "candidate DDL file for --fixture; repeat for multiple schema pairs", func(value string) error {
@@ -202,6 +209,11 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
+	// The flag checks below only need whether a fixture was given.
+	fixture := ""
+	if len(fixtures) != 0 {
+		fixture = fixtures[0]
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	scheduled := false
@@ -220,7 +232,7 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	if *warmup < 0 || *repeat < 1 {
 		return errors.New("--warmup must be at least 0 and --repeat at least 1")
 	}
-	if *mutationScenarios != "" && (*fixture == "" || *baselineDDL == "" || len(candidateDDLs) == 0) {
+	if *mutationScenarios != "" && (fixture == "" || *baselineDDL == "" || len(candidateDDLs) == 0) {
 		return errors.New("--mutation-scenarios requires --fixture, --baseline-ddl and --candidate-ddl")
 	}
 	// Mutation scenarios alone are a complete schema-pair workload.
@@ -228,16 +240,16 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 	if seededWorkload == "" {
 		seededWorkload = *mutationScenarios
 	}
-	if err := profileFixtureFlagError(*fixture, *database, seededWorkload); err != nil {
+	if err := profileFixtureFlagError(fixture, *database, seededWorkload); err != nil {
 		return err
 	}
-	if err := profileSchemaPairFlagError(*fixture, *baselineDDL, len(candidateDDLs) != 0, *measureCommitStats, *commitStatsPolicy); err != nil {
+	if err := profileSchemaPairFlagError(fixture, *baselineDDL, len(candidateDDLs) != 0, *measureCommitStats, *commitStatsPolicy); err != nil {
 		return err
 	}
-	if *runtimeTargets != "" && *fixture == "" {
+	if *runtimeTargets != "" && fixture == "" {
 		return errors.New("--runtime-targets requires --capture and --fixture")
 	}
-	if *optimizerVersion != "" && *fixture == "" && strings.TrimSpace(*database) == "" {
+	if *optimizerVersion != "" && fixture == "" && strings.TrimSpace(*database) == "" {
 		return errors.New("--optimizer-version requires --capture with --fixture or --database")
 	}
 	if *rollbackDML && (workload == "" || strings.TrimSpace(*database) == "") {
@@ -258,26 +270,40 @@ func runProfileCompare(args []string, stdout, stderr io.Writer) error {
 		var report profileBatchComparison
 		var err error
 		var optimizer profileOptimizerRequest
-		if *fixture != "" || strings.TrimSpace(*database) != "" {
+		if fixture != "" || strings.TrimSpace(*database) != "" {
 			if optimizer, err = resolveProfileOptimizer(*optimizerVersion, os.Getenv); err != nil {
 				return err
 			}
 		}
+		pairOptions := profileSchemaPairOptions{
+			FixturePath: fixture, WorkloadPath: *capture, BaselineDDL: *baselineDDL, MutationScenariosPath: *mutationScenarios,
+			Schedule: schedule, MeasureCommitStats: *measureCommitStats, CommitStatsPolicy: *commitStatsPolicy,
+			Optimizer: optimizer, RuntimeTargets: *runtimeTargets, Config: profileConfigOptions(*configPath, *catalog, *cases),
+		}
+		seededOptions := profileSeededOptions{
+			FixturePath: fixture, WorkloadPath: *capture, Schedule: schedule, Optimizer: optimizer, RuntimeTargets: *runtimeTargets,
+		}
+		if len(fixtures) > 1 {
+			deps := defaultProfileSeededDeps()
+			prepare := prepareSeededFixtureRun(seededOptions, deps)
+			if *baselineDDL != "" {
+				prepare = prepareSchemaFixtureRun(pairOptions, candidateDDLs, deps)
+			}
+			matrix, err := captureProfileFixtureMatrix(context.Background(), deps, *runtimeTargets, fixtures, prepare)
+			if err != nil {
+				return err
+			}
+			return enc.Encode(matrix)
+		}
 		switch {
 		case *baselineDDL != "":
-			pairReport, err := captureSchemaProfileComparisons(context.Background(), profileSchemaPairOptions{
-				FixturePath: *fixture, WorkloadPath: *capture, BaselineDDL: *baselineDDL, MutationScenariosPath: *mutationScenarios,
-				Schedule: schedule, MeasureCommitStats: *measureCommitStats, CommitStatsPolicy: *commitStatsPolicy,
-				Optimizer: optimizer, RuntimeTargets: *runtimeTargets, Config: profileConfigOptions(*configPath, *catalog, *cases),
-			}, candidateDDLs, defaultProfileSeededDeps())
+			pairReport, err := captureSchemaProfileComparisons(context.Background(), pairOptions, candidateDDLs, defaultProfileSeededDeps())
 			if err != nil {
 				return err
 			}
 			return enc.Encode(pairReport)
-		case *fixture != "":
-			report, err = captureSeededProfiles(context.Background(), profileSeededOptions{
-				FixturePath: *fixture, WorkloadPath: *capture, Schedule: schedule, Optimizer: optimizer, RuntimeTargets: *runtimeTargets,
-			}, defaultProfileSeededDeps())
+		case fixture != "":
+			report, err = captureSeededProfiles(context.Background(), seededOptions, defaultProfileSeededDeps())
 		default:
 			report, err = captureAndCompareProfiles(context.Background(), profileDatabaseOptions{
 				Database: *database, WorkloadPath: *capture, Schedule: schedule, Optimizer: optimizer, RollbackDML: *rollbackDML, ScanDDLPath: *scanDDL,
