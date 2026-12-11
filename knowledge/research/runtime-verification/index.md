@@ -1,6 +1,6 @@
 # Runtime verification
 
-Environment-scoped managed Spanner, Cloud Spanner Emulator and Spanner Omni investigations live
+Environment-scoped Spanner investigations live
 here as canonical Research Notes. Coordination handoffs may link here, but do
 not own the verification findings. Runtime identity, date, SQL or case scope,
 source evidence, results and unverified boundaries travel with each note.
@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| SpanBolt 0.7.0 linux/arm64 and Emulator 1.5.60 linux/amd64, 2026-12-11 JST | [Queue lease lifecycle](spanbolt-queue-lifecycle-20261211.md). Two-session receive races, renewal and redelivery windows, ACK, and other paired SQL features. |
 | Omni r4 LTS.3 linux/arm64, 2026-12-11 JST | [Seek boundary controls](seek-boundary-controls-20261211.md). 78 PLAN and 39 PROFILE captures cover correlated guards, expression-bound keys, nullable equality, and range rewrites. |
 | Omni r6.1 linux/arm64, 2026-12-10 JST, both dialects | [Omni r6.1 replay](remote-function-endpoints-and-search-branches-20261210.md#omni-2026r61-follow-up). Full-text PLANs match managed and r6, and the Remote Function PLAN error persists. |
 | Managed, Omni r4 LTS.3 / r6 and Emulator 1.5.60, 2026-12-10 JST, both dialects | [Remote Function endpoints and full-text search](remote-function-endpoints-and-search-branches-20261210.md). Endpoint DDL, TVF plans, Emulator loopback calls, and the two-index `OR` and `AND` comparisons. |

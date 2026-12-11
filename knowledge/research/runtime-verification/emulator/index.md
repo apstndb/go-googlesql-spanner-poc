@@ -55,6 +55,8 @@ without exact times have no claimed internal order.
 | 2026-12-08 09:24–09:27 JST, paired 1.5.59 and 1.5.60 linux/amd64 | **Change** | 1.5.60 accepts GoogleSQL JSON field updates, resets change-stream options, applies `ON DELETE SET NULL`, accepts isolation options and PostgreSQL ScaNN, and enforces queue delivery modes. Duplicate-column DDL returns an error in both dialects and subsequent queries succeed. The public container tag is amd64 only. | [1.5.60 verification](../cloud-spanner-emulator-1.5.60-20261208.md), [replay receipt](../evidence/emulator-1.5.60-20261208/replay.json) |
 | 2026-12-10 JST, 1.5.60 linux/amd64, both dialects | First coverage | Scalar `endpoint` reached a loopback HTTP stub. The `endpoints` option was rejected. Full-text `OR` and `AND` both returned the expected IDs with separate or combined search indexes. PLAN mode returned metadata without a plan. | [Remote Functions and search](../remote-function-endpoints-and-search-branches-20261210.md) |
 
+| 2026-12-11 18:24–18:25 JST, 1.5.60 linux/amd64 | Paired Queue lifecycle | Only one of two two-second receivers got the available message. Renewal rotated the token and redelivery resumed after expiry. Unknown or superseded tokens yielded a NULL replacement. | [SpanBolt comparison](../spanbolt-queue-lifecycle-20261211.md), [observations](../evidence/spanbolt-queue-lifecycle-20261211/observations.json) |
+
 ## Publication and source context
 
 - **October 30 JST open-issue audit:** all 70 open issues and 112 comments
