@@ -72,6 +72,7 @@ observation date. Same-day rows without exact times have no claimed order.
 | 2026-12-11 JST, r4 LTS.3 linux/arm64 | Follow-up | Reproduced the optimizer-9 matrix at the merged #181 commit and matched managed on observed FK backing-index attribution, measured scans, and commit mutation counts. | [Optimizer-9 PROFILE matrix and FK replay](../managed-profile-181-20261211.md) |
 | 2026-12-11 JST, r4 LTS.3 linux/arm64 | Follow-up | The #184 capture measured 1,000 versus 20 scanned rows at 1% and 1,000 versus 1,800 at 90%. The December 12 managed replay matched both. | [PROFILE selectivity replay](../managed-profile-184-20261212.md) |
 | 2026-12-12 JST, r4 LTS.3 linux/arm64 | Follow-up | Compared PLAN and PROFILE across 531 case-version combinations before and after explicit statistics selection. Recorded access path and join changes against the published optimizer history. | [Optimizer and statistics matrix](../omni-optimizer-statistics-matrix-20261212.md) |
+| 2026-12-12 JST, r4 LTS.3 and r6.1 linux/arm64 | Follow-up | Both images reproduced the v4 to v5 transition on `Choice`. On `Matched` at v4, r6.1 switched indexes with the package while LTS kept `MatchedByA`. | [NDV and index selection](../ndv-index-choice-20261212.md) |
 
 ## Publication and source context
 

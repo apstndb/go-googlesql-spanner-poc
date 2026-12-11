@@ -96,6 +96,7 @@ observation date.
 | 2026-12-10 04:27–04:32 JST, GoogleSQL and PostgreSQL | First coverage | Scalar and array Remote Function endpoints round-tripped. Literal and row-input PLANs used a named TVF. Separate search indexes supported `OR`, and a combined search index supported both `OR` and `AND`. Both disposable databases were confirmed absent after deletion. | [Remote Functions and search](../remote-function-endpoints-and-search-branches-20261210.md) |
 | 2026-12-11 20:08–20:12 JST, GoogleSQL | Follow-up | Matched Omni on the FK backing-index controls, 24 measured scan counts and 16 DML and Mutation API commit counts. Confirmed the disposable database was absent after deletion. | [Optimizer-9 PROFILE matrix and FK replay](../managed-profile-181-20261211.md) |
 | 2026-12-12 03:34–03:35 JST, GoogleSQL | Follow-up | At 1% and 90%, matched Omni on all four scan totals for the forced base-table and regular-index paths. Confirmed the disposable database was absent after deletion. | [PROFILE selectivity replay](../managed-profile-184-20261212.md) |
+| 2026-12-12 08:26–08:32 JST, GoogleSQL | Follow-up | Alternating statistics changed self-join scans from 50,010 to 110 at v5. The matched-frequency control switched indexes even at v4 with 110 rows in both cases. | [NDV and index selection](../ndv-index-choice-20261212.md) |
 
 ## Publication and source context
 
