@@ -97,7 +97,8 @@
         "pinned-v8-2.json": "2b9b48616514f14c774d2e309cd5079ce3477e99d8400c0371cc5f39cb857f63",
         "pinned-v9-1.json": "0b49d3ec2bd103770c2cf1b69c1010b566fe218bd894fc89165f5157b63e83ec",
         "pinned-v9-2.json": "7e2f6cab6f7e44882929851ae77510ea856ab76d4fae8262d2012914496d0b56"
-      }
+      },
+      "first_baseline_profile_started_at": "2026-12-11T20:05:45.85612Z"
     },
     "competing-indexes": {
       "cases": 14,
@@ -193,7 +194,8 @@
         "pinned-v8-2.json": "ec23c8053a5c60b2a9f892728712a2c07708babe9870311d7db91c9fcd2d5501",
         "pinned-v9-1.json": "e25367f2a538c8b8914b2647d33ea5663f9c1db0322e69c5038470f27a5619cd",
         "pinned-v9-2.json": "a859beeee47f84807299abb66396ed5bbf02d1a0d4b97b6f29b702f15079aba2"
-      }
+      },
+      "first_baseline_profile_started_at": "2026-12-11T20:05:44.482226Z"
     }
   },
   "summary_by_version": {
