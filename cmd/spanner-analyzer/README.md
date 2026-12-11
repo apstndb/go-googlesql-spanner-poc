@@ -83,6 +83,33 @@ Scalar SQL UDFs can call other scalar SQL UDFs defined in the catalog and
 use scalar subqueries over literals. Unknown callees, dependency cycles,
 and references to tables or views produce errors.
 
+### Function signature types
+
+In Spanner GoogleSQL DDL, table columns accept sized `STRING(N|MAX)`, `BYTES(N|MAX)`, and `ARRAY<...>(vector_length=>N)`, whereas `CREATE FUNCTION` and `CREATE OR REPLACE FUNCTION` signatures (both SQL and Remote Functions) require unsized `STRING`, `BYTES`, and `ARRAY<...>` in formal parameters and `RETURNS`, including inside `ARRAY<...>`. `spanner-analyzer` validates this when loading the schema catalog. Sized `STRUCT` fields are rejected during parsing.
+
+```sql
+-- Table columns keep sizes and vector_length; function signatures use unsized types.
+CREATE SCHEMA app;
+
+CREATE TABLE Items (
+  Id INT64 NOT NULL,
+  Name STRING(64),
+  Embedding ARRAY<FLOAT32>(vector_length=>3)
+) PRIMARY KEY (Id);
+
+-- Invalid:
+-- CREATE FUNCTION app.tag(name STRING(64)) RETURNS STRING(MAX)
+-- SQL SECURITY INVOKER AS (UPPER(name));
+-- CREATE FUNCTION app.norm(v ARRAY<FLOAT32>(vector_length=>3)) RETURNS ARRAY<FLOAT32>(vector_length=>3)
+-- SQL SECURITY INVOKER AS (v);
+
+-- Valid:
+CREATE FUNCTION app.tag(name STRING) RETURNS STRING
+SQL SECURITY INVOKER AS (UPPER(name));
+CREATE FUNCTION app.norm(v ARRAY<FLOAT32>) RETURNS ARRAY<FLOAT32>
+SQL SECURITY INVOKER AS (v);
+```
+
 ## Parameters and result schemas
 
 Named query parameters can be declared with `--param name=TYPE`. Positional
