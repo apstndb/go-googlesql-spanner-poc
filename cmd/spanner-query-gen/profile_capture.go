@@ -201,9 +201,10 @@ func captureAndCompareProfiles(ctx context.Context, opts profileDatabaseOptions,
 	}
 	defer client.Close()
 	if scanSchema != nil && deps.ObserveIndexes != nil {
-		// The snapshot comes from the attached database itself; a failed or
-		// contradicting snapshot keeps the --scan-ddl targets.
-		scanTargets, scanSchema.IndexObservation = profileObservedScanTargets(ctx, deps.ObserveIndexes, client, scanDDL)
+		// The snapshot comes from the attached database itself, limited to
+		// the tables --scan-ddl declares; a failed or contradicting snapshot
+		// keeps the --scan-ddl targets.
+		scanTargets, scanSchema.IndexObservation = profileScopedObservedScanTargets(ctx, deps.ObserveIndexes, client, scanDDL)
 	}
 	observer := newProfileOptimizerObserver(opts.Optimizer)
 	target := profileCaptureTarget{client: client, queryOptions: opts.Optimizer.queryOptions(), optimizer: observer, scanTargets: scanTargets}
