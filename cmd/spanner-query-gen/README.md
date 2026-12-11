@@ -1011,8 +1011,8 @@ Usage of spanner-query-gen profile-compare:
         with --cases, query code generation config whose registered targets of --catalog form the schema-pair workload
   -database string
         Spanner database resource for --capture
-  -fixture string
-        JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows INSERT, UPDATE and DELETE pairs, each rolled back
+  -fixture value
+        JSON fixture (DDL and seed) for --capture on a cold-started pinned Omni; allows INSERT, UPDATE and DELETE pairs, each rolled back; repeat to run the same workload on several seeded data sets on one runtime
   -measure-commit-stats
         with --baseline-ddl and --candidate-ddl, commit each INSERT, UPDATE or DELETE case once per schema in a fresh fixture database and report CommitStats mutation counts
   -mutation-scenarios string
@@ -1026,7 +1026,7 @@ Usage of spanner-query-gen profile-compare:
   -runtime-targets string
         with --fixture, runtime target registry file for the cold-started Omni; default uses pins bundled with this binary
   -scan-ddl string
-        with --capture and --database, local DDL file whose tables and indexes supply declared keys for the scans' access readings; it is not checked against the database
+        with --capture and --database, local DDL file whose tables and indexes supply declared keys for the scans' access readings; when the database's INFORMATION_SCHEMA index snapshot is readable, the indexes on the tables it declares are checked against that snapshot; it does not certify the database's full schema
   -warmup int
         unreported warmup rounds per --capture pair
 ```
@@ -1204,7 +1204,7 @@ number of valid observations the median is the average of the middle two.
 The summary excludes warmups. Each side reports `rows_scanned_stability` as
 `stable`, `varied`, `single_sample`, `incomplete`, or `unavailable`.
 `timing_overlap` tests the two inclusive min/max ranges for CPU and elapsed
-time. A metric is `null` if either series is incomplete or unavailable.
+time. A metric is `null` if the baseline was replayed or either series is incomplete or unavailable.
 `metrics_basis` identifies the first measured round as the source of top-level
 metrics and all measured rounds as the basis for the summary. [Spanner ResultSetStats](https://docs.cloud.google.com/spanner/docs/reference/rest/v1/ResultSetStats)
 
@@ -1457,8 +1457,27 @@ The `cases.json` manifest uses `version: "v1alpha1"` and binds each `case_id` to
 All local inputs are preflighted before starting Omni. A single `--candidate-ddl` emits a `schema_pair`. Repeating it emits a `schema_matrix` with candidates in flag order on one owned runtime. A failed comparison or cleanup stops the command before it emits a report.
 
 - **Shared baseline reuse:** Candidates with the same prepared baseline schema, seed, statements, and typed bindings reuse the first matching candidate's live baseline captures, seed check, `index_observation`, and cached baseline commit/scenario probes (`baseline_capture.mode: "reused"`, `source_candidate: N`). Each candidate still opens, seeds, and checks its own fresh database.
-- **Timing boundary:** `timing_boundary` records that `live_interleaved` candidates run with a live baseline. Reused candidates compare against the earlier samples from `source_candidate`. Interpret their timing ranges as measurements from separate runs and expect `samples[].first` to be absent.
+- **Candidate identity:** Each entry includes `matrix_candidate.ordinal` (1-based flag order) and `matrix_candidate.ddl_sha256`.
+- **Timing boundary:** `timing_boundary` distinguishes live interleaving from replay. Reused candidates keep each side's elapsed and CPU summaries from separate runs, omit `samples[].first`, and report JSON `null` for both `sample_summary.timing_overlap` metrics.
 - **Work accounting:** `work` reports runtimes, baseline/candidate workload databases, baseline/candidate `PROFILE` executions, and baseline/candidate commit and scenario probes. Probe databases are counted as probes.
+
+### Compare across data distributions (`fixture_matrix`)
+
+Repeat `--fixture` to run one workload across multiple seeded datasets on a single owned Omni runtime (`mode: "fixture_matrix"`, `runtime_starts: 1`). A single `--fixture` retains its normal output shape.
+
+```sh
+go run ./cmd/spanner-query-gen profile-compare \
+  --capture workload.json \
+  --fixture sparse.json \
+  --fixture dense.json \
+  --optimizer-version 9
+```
+
+For the separate schema-pair or matrix variant, omit `ddl` from each fixture JSON, include a `seed_check`, and pass `--baseline-ddl` alongside one or more `--candidate-ddl` flags.
+
+- **Isolation and output structure:** All input files are preflighted before starting the runtime. `fixtures[]` preserves flag order with `ordinal`, `fixture_sha256`, and `report`. Each fixture runs on fresh databases released before the next fixture starts; baseline reuse and write-probe caching stay strictly within each fixture, and nested `schema_matrix` `work` counts are scoped to that fixture while top-level `runtime_starts` records the single outer runtime start. Each entry retains a separate report.
+- **Interpreting cross-fixture results:** `comparison_boundary` records that result equivalence is checked within each fixture. Compare scan counts in the context of each dataset, and use each report's capture schedule to interpret timings. On Omni `2026.r4-lts.3` (optimizer version 9) comparing `SELECT Id, Seq, Payload FROM Samples@{FORCE_INDEX=_BASE_TABLE} WHERE Seq > @bound` against `FORCE_INDEX=SamplesBySeq` (`1,000` rows, `@bound = 990`, matching result multisets within each fixture), total query `rows_scanned` (including the `Payload` back-join) was `1000` vs `20` on the sparse fixture (`10` output rows) and `1000` vs `1800` on the dense fixture (`900` output rows).
+- **Workflow prerequisites:** For mixed-SQL classification, distinct result shapes, `ORDER BY` preservation, transaction-scoped mutation counts, and saving CLI reports separately, see [Plan-report investigations](#plan-report-investigations).
 
 ## Closed SQL choices
 

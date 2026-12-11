@@ -49,7 +49,9 @@ type profileBatchComparison struct {
 	// ReadTimestamps replaces ReadTimestamp when each side read its own
 	// database.
 	ReadTimestamps *profileSideTimestamps `json:"read_timestamps,omitempty"`
-	// BaselineCapture is set on schema-matrix candidates.
+	// MatrixCandidate and BaselineCapture are set on schema-matrix
+	// candidates.
+	MatrixCandidate *profileMatrixCandidateReceipt `json:"matrix_candidate,omitempty"`
 	BaselineCapture *profileBaselineCaptureReceipt `json:"baseline_capture,omitempty"`
 	Comparisons     []profileComparison            `json:"comparisons"`
 }

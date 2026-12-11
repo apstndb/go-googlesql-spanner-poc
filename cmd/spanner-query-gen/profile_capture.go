@@ -423,6 +423,11 @@ func executeProfileWorkload(ctx context.Context, targets [2]profileCaptureTarget
 			for n := range comparison.Samples {
 				comparison.Samples[n].First = ""
 			}
+			// Both timing distributions stay, but they come from separate
+			// runs, so their ranges are not compared.
+			if comparison.SampleSummary != nil {
+				comparison.SampleSummary.TimingOverlap = profileTimingOverlap{}
+			}
 		}
 		report.Comparisons = append(report.Comparisons, comparison)
 	}
