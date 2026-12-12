@@ -22,6 +22,7 @@ the latest public release. Use the engine histories for a chronological view.
 
 | Runtime and observation scope | Research Note |
 | --- | --- |
+| Managed GoogleSQL and Omni r4 LTS.3 and r6.1, 2026-12-12 JST | [NDV and self-join index selection](ndv-index-choice-20261212.md). Alternating explicit statistics packages changed the inner index at v5. In the frequency control, managed and r6.1 switched even at v4. |
 | Omni r4 LTS.3 linux/arm64, 2026-12-12 JST | [Optimizer and statistics matrix](omni-optimizer-statistics-matrix-20261212.md). Compared 59 cases across optimizer versions 1 through 9 before and after explicitly selecting an ANALYZE-generated package. |
 | Managed GoogleSQL, 2026-12-12 JST, and Omni r4 LTS.3, 2026-12-11 JST | [PROFILE selectivity replay](managed-profile-184-20261212.md). Matched scan counts for forced base-table and index paths at 1% and 90% selectivity. |
 | Managed GoogleSQL and Omni r4 LTS.3, 2026-12-11 JST | [Optimizer-9 PROFILE matrix and FK replay](managed-profile-181-20261211.md). Matched backing-index attribution, 24 measured scan counts and 16 DML and Mutation API commit counts. |

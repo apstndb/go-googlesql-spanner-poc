@@ -2907,6 +2907,10 @@
     "managed-profile-184-20261212/fixture/sparse.json": "03f67d4779cbe2a849f1ca5308c77df0e1c10dff6c28b5137f17a30057bb2950",
     "managed-profile-184-20261212/fixture/workload.json": "b60ebec82c1696d9f271c570e53ac0191745893495a3b38548b28ad128db544e",
     "managed-profile-184-20261212/observations.json": "6e0b1046c77636707e5ca708db9a25404af8fa87089f0fa78ce3f0561dc22ead",
-    "managed-profile-184-20261212/probe.go.txt": "ff76bd8016610d894113d2a7a9020d46bd603592c14d3de827a9ba4847e49002"
+    "managed-profile-184-20261212/probe.go.txt": "ff76bd8016610d894113d2a7a9020d46bd603592c14d3de827a9ba4847e49002",
+    "ndv-index-choice-20261212/excerpts.json": "62d78f1ae6d61d2d1c16d85dcc727694525022de8f71d355a149fc99f40d7a18",
+    "ndv-index-choice-20261212/fixture.json": "c11c49c3dc93f0b71212593f7168fe2f4fb7bd3e2ee1fd3190b46bf12eed4f60",
+    "ndv-index-choice-20261212/matrix.csv": "93e326ebf06259efb98f859b38efae6bc306ae2a8dd5a5de8862063eb75623fc",
+    "ndv-index-choice-20261212/receipt.json": "c57b4f10dd08cf62e72ec807236db8b4ff5a6b362564e856d63473fc88d13583"
   }
 }
